@@ -1,0 +1,85 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>Piano Practice: rhythm &amp; chord progressions</title>
+  <link rel="stylesheet" href="/css/app.css">
+</head>
+<body>
+  <header>
+    <h1>🎹 Piano Practice</h1>
+    <nav id="nav">
+      <a href="#library" data-view="library">Library</a>
+      <a href="#practice" data-view="practice">Practice</a>
+      <a href="#recordings" data-view="recordings">Recordings</a>
+      <a href="#generate" data-view="generate">Generate</a>
+    </nav>
+  </header>
+
+  <div id="errors" role="alert" aria-live="assertive"></div>
+  <div id="toast" role="status" aria-live="polite"></div>
+
+  <main>
+    <section id="view-library" hidden>
+      <div class="bar">
+        <input id="lib-search" type="search" placeholder="Search pieces…" aria-label="Search pieces">
+        <button id="lib-new" class="primary">+ New piece (JSON)</button>
+      </div>
+      <div id="lib-list" class="cards"></div>
+    </section>
+
+    <section id="view-practice" hidden>
+      <div class="panel controls">
+        <label>Piece <select id="pr-piece"></select></label>
+        <label>Tempo <input id="pr-tempo" type="number" min="20" max="300" value="80"> BPM</label>
+        <label>Count-in <input id="pr-count" type="number" min="0" max="8" value="4"> beats</label>
+        <label class="inline"><input id="pr-metro" type="checkbox" checked> Metronome</label>
+        <label>MIDI <select id="pr-device"><option value="">Computer keyboard only</option></select></label>
+        <button id="pr-connect">Connect MIDI</button>
+        <button id="pr-listen">▶ Listen</button>
+        <button id="pr-record" class="rec">● Record</button>
+      </div>
+      <p class="hint" id="pr-help"></p>
+      <div id="pr-status" class="status"></div>
+      <div class="panel"><div id="pr-staff" class="staffbox"></div>
+        <div class="legend" id="pr-legend" hidden>
+          <span style="--c:#1f9d55">on time</span><span style="--c:#d4a600">slightly off</span><span style="--c:#e8590c">well off</span><span style="--c:#a21caf">wrong note</span><span style="--c:#dc2626">missed</span>
+        </div>
+      </div>
+      <div id="pr-feedback"></div>
+    </section>
+
+    <section id="view-recordings" hidden>
+      <div id="rec-list"></div>
+    </section>
+
+    <section id="view-generate" hidden>
+      <form id="gen-form" class="panel controls">
+        <label>Progression <select id="gen-prog"></select></label>
+        <label>Key <select id="gen-key"></select></label>
+        <label>Time <select id="gen-ts"><option>4/4</option><option>3/4</option><option>2/4</option></select></label>
+        <label>Tempo <input id="gen-tempo" type="number" min="20" max="300" value="80"></label>
+        <label>Bars <input id="gen-bars" type="number" min="1" max="32" value="8"></label>
+        <label>Level <select id="gen-level"><option value="1">1 Steady quarters</option><option value="2" selected>2 Eighths</option><option value="3">3 Dotted &amp; syncopated</option><option value="4">4 Sixteenths &amp; rests</option></select></label>
+        <label>Seed <input id="gen-seed" type="number" placeholder="random"></label>
+        <label>Target weak spots from <select id="gen-rec"><option value="">(none)</option></select></label>
+        <button class="primary" type="submit">Generate</button>
+      </form>
+      <div id="gen-result"></div>
+    </section>
+  </main>
+
+  <dialog id="editor">
+    <form method="dialog" id="editor-form">
+      <h2 id="editor-title">Piece</h2>
+      <p class="hint">Edit the piece as JSON. Durations are in quarter-note beats; an empty <code>pitches</code> array is a rest. Every bar of both staves must add up exactly.</p>
+      <div id="editor-errors" role="alert"></div>
+      <textarea id="editor-text" spellcheck="false" rows="22"></textarea>
+      <div class="bar"><button type="button" id="editor-cancel">Cancel</button><button type="submit" class="primary" id="editor-save">Save</button></div>
+    </form>
+  </dialog>
+
+  <script type="module" src="/js/app.js"></script>
+</body>
+</html>

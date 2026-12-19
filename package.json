@@ -1,0 +1,13 @@
+{
+  "name": "piano-practice",
+  "version": "1.0.0",
+  "description": "Practice rhythms around chord progressions: record MIDI, read grand-staff sheet music, analyze takes and generate new practice pieces.",
+  "type": "module",
+  "private": true,
+  "engines": { "node": ">=20" },
+  "scripts": {
+    "start": "node server/index.js",
+    "test": "node --test test/"
+  },
+  "license": "MIT"
+}
