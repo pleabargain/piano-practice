@@ -53,7 +53,11 @@ export class Router {
       throw Object.assign(new ApiError(405, 'method_not_allowed', `${req.method} is not allowed on ${pathname}. Allowed: ${allowed}.`, { hint: `Use one of: ${allowed}.` }), { headers: { Allow: allowed } });
     }
     const params = {};
-    hit.r.names.forEach((n, i) => { params[n] = decodeURIComponent(hit.m[i + 1]); });
+    hit.r.names.forEach((n, i) => {
+      try { params[n] = decodeURIComponent(hit.m[i + 1]); } catch {
+        throw new ApiError(400, 'bad_path', `The URL segment "${hit.m[i + 1]}" has invalid percent-encoding.`, { hint: 'Encode special characters properly, for example a space is %20.' });
+      }
+    });
     const query = Object.fromEntries(url.searchParams);
 
     let rawBody;
@@ -69,19 +73,34 @@ export class Router {
         if (!ct.includes('application/json')) {
           throw new ApiError(415, 'unsupported_media_type', `Content-Type "${ct || 'missing'}" is not supported.`, { hint: 'Send the body as JSON with the header Content-Type: application/json.' });
         }
-        try { return JSON.parse(rawBody); } catch (e) {
-          throw new ApiError(400, 'invalid_json', `The request body is not valid JSON: ${e.message}`, { hint: 'Check for missing commas, quotes or brackets near the position mentioned.' });
+        let parsed;
+        try { parsed = JSON.parse(rawBody); } catch (e) {
+          throw new ApiError(400, 'invalid_json', `The request body is not valid JSON: ${e.message}`, { hint: 'Check for missing commas, quotes or brackets near the position mentioned.', details: [{ field: '(body)', problem: `starts with: ${rawBody.slice(0, 60).replace(/\s+/g, ' ')}` }] });
         }
+        if (parsed === null || typeof parsed !== 'object' || Array.isArray(parsed)) {
+          const kind = parsed === null ? 'null' : Array.isArray(parsed) ? 'an array' : `a ${typeof parsed}`;
+          throw new ApiError(400, 'invalid_body', `The request body must be a JSON object like {"field": value}, but ${kind} was sent.`, { hint: 'Wrap the fields in a JSON object.', details: [{ field: '(body)', problem: `received ${kind}` }] });
+        }
+        return parsed;
       },
     };
     const result = await hit.r.handler(ctx);
     if (result === undefined) return send(res, 204);
+    if (result.raw) { res.writeHead(200, { 'Cache-Control': 'no-store', ...result.raw.headers }); return res.end(result.raw.buffer); }
     return send(res, result.status || 200, result.body);
   }
 }
 
-export function sendError(res, err) {
-  if (err instanceof ApiError) return send(res, err.status, errorBody(err), err.headers || {});
-  console.error(err);
-  return send(res, 500, errorBody(new ApiError(500, 'internal_error', 'The server hit an unexpected problem handling this request.', { hint: 'Try again; if it keeps happening check the server console and report the bug.' })));
+export function sendError(res, err, req) {
+  if (err instanceof ApiError) return send(res, err.status, errorBody(err, req), err.headers || {});
+  // A bug on our side: log everything under the request id and return enough to find it.
+  const id = req ? req.id : 'unknown';
+  console.error(`[${id}] ${req ? `${req.method} ${req.url}` : ''} failed with an unexpected error:`, err);
+  const name = (err && err.name) || 'Error';
+  const msg = (err && err.message) || String(err);
+  const frame = String((err && err.stack) || '').split('\n').find((l) => l.trim().startsWith('at ')) || '';
+  return send(res, 500, errorBody(new ApiError(500, 'internal_error', `The server hit an unexpected ${name} while handling ${req ? `${req.method} ${String(req.url).split('?')[0]}` : 'the request'}: ${msg}`, {
+    hint: `This is a bug in the server, not in your input. Search the server console for [${id}] to see the full stack trace and include it in a bug report.`,
+    details: [{ field: 'cause', problem: `${name}: ${msg}` }, ...(frame ? [{ field: 'location', problem: frame.trim() }] : [])],
+  }), req));
 }

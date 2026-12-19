@@ -1,8 +1,9 @@
 import http from 'node:http';
+import crypto from 'node:crypto';
 import fs from 'node:fs';
 import path from 'node:path';
 import { fileURLToPath, pathToFileURL } from 'node:url';
-import { ApiError, notFound } from './errors.js';
+import { ApiError, notFound, show } from './errors.js';
 import { Router, send, sendError } from './router.js';
 import { Collection } from './store.js';
 import { validatePiece, validateRecording } from './validate.js';
@@ -11,6 +12,8 @@ import { generatePiece, validateGenerateParams } from './generate.js';
 import { recordingToPiece } from './convert.js';
 import { PROGRESSIONS, KEYS } from './theory.js';
 import { barLength } from './rhythm.js';
+import { findRepertoire, FAMILIES } from './repertoire.js';
+import { encodeMidi, recordingFilename } from './midifile.js';
 
 const ROOT = path.dirname(path.dirname(fileURLToPath(import.meta.url)));
 const PUBLIC = path.join(ROOT, 'public');
@@ -21,7 +24,7 @@ function paging(query) {
   const num = (name, def, min, max) => {
     if (query[name] === undefined) return def;
     const v = Number(query[name]);
-    if (!Number.isInteger(v) || v < min || v > max) throw new ApiError(400, 'invalid_query', `Query parameter "${name}" must be a whole number from ${min} to ${max} (got "${query[name]}").`);
+    if (!Number.isInteger(v) || v < min || v > max) throw new ApiError(400, 'invalid_query', `Query parameter "${name}" must be a whole number from ${min} to ${max} (got "${query[name]}").`, { hint: `Use for example ?${name}=${Math.max(min, Math.min(max, name === 'limit' ? 20 : 0))}, or leave it out for the default (${def}).`, details: [{ field: name, problem: `got "${query[name]}"` }] });
     return v;
   };
   return { limit: num('limit', 50, 1, 200), offset: num('offset', 0, 0, 1e9) };
@@ -47,6 +50,25 @@ export function createApp({ dataDir = path.join(ROOT, 'data'), seed = true } = {
     }
   }
 
+  const recordingsDir = path.resolve(dataDir, 'recordings');
+  fs.mkdirSync(recordingsDir, { recursive: true });
+  const needId = (v, field, what) => {
+    if (typeof v !== 'string' || !v) throw new ApiError(400, 'invalid_id', `${field} must be the id of a ${what} (a non-empty string) but ${show(v)} was sent.`, { hint: `Use an id returned by GET /api/v1/${what}s.`, details: [{ field, problem: `got ${show(v)}` }] });
+    return v;
+  };
+  // Write the take as a standard .mid file and describe it: name, folder, piece, size.
+  const writeMidi = (rec, keepName) => {
+    const piece = rec.pieceId ? pieces.find(rec.pieceId) : null;
+    let name = recordingFilename({ pieceTitle: piece && piece.title, title: rec.title, noteCount: rec.events.length, when: rec.startedAt });
+    for (let n = 2; fs.existsSync(path.join(recordingsDir, name)) && name !== keepName; n++) name = name.replace(/(-\d+)?\.mid$/, `-${n}.mid`);
+    const full = path.join(recordingsDir, name);
+    const buffer = encodeMidi({ events: rec.events, tempo: rec.tempo, timeSignature: piece ? piece.timeSignature : [4, 4], title: `${piece ? piece.title : rec.title} (${rec.events.length} notes)` });
+    try { fs.writeFileSync(full, buffer); } catch (e) {
+      throw new ApiError(500, 'storage_failed', `Could not save the recording file ${full} (${e.code || e.message}).`, { hint: 'Check that the data folder is writable and the disk is not full.', details: [{ field: 'file', problem: `${full}: ${e.code || ''} ${e.message}` }] });
+    }
+    return { name, path: full, folder: recordingsDir, bytes: buffer.length, notes: rec.events.length, piece: piece ? { id: piece.id, title: piece.title } : null };
+  };
+  const dropFile = (rec) => { if (rec && rec.file) try { fs.unlinkSync(rec.file.path); } catch { /* already gone */ } };
   const getPiece = (id) => pieces.get(id);
   const getAnalysis = (rec, piece) => {
     const a = analyze(rec, piece);
@@ -66,15 +88,17 @@ export function createApp({ dataDir = path.join(ROOT, 'data'), seed = true } = {
       endpoints: [
         'GET/POST /api/v1/pieces', 'GET/PUT/PATCH/DELETE /api/v1/pieces/:id', 'GET /api/v1/pieces/:id/measures/:bar', 'GET /api/v1/pieces/:id/chords',
         'GET/POST /api/v1/recordings', 'GET/PUT/PATCH/DELETE /api/v1/recordings/:id',
-        'POST /api/v1/recordings/:id/analyze', 'GET /api/v1/recordings/:id/analysis', 'POST /api/v1/recordings/:id/to-piece',
-        'POST /api/v1/generate', 'GET /api/v1/progressions', 'GET /api/v1/health',
+        'POST /api/v1/recordings/:id/analyze', 'GET /api/v1/recordings/:id/midi', 'GET /api/v1/recordings/:id/analysis', 'POST /api/v1/recordings/:id/to-piece',
+        'POST /api/v1/generate', 'GET /api/v1/repertoire?family=|figure=&timeSignature=', 'GET /api/v1/progressions', 'GET /api/v1/health',
       ],
     },
   }));
-  r.add('GET', `${API}/health`, () => ({ body: { status: 'ok', pieces: pieces.items.size, recordings: recordings.items.size } }));
+  r.add('GET', `${API}/health`, () => ({ body: { status: 'ok', pieces: pieces.items.size, recordings: recordings.items.size, dataDir: path.resolve(dataDir), recordingsDir } }));
   r.add('GET', `${API}/progressions`, () => ({
     body: { keys: Object.keys(KEYS), progressions: Object.entries(PROGRESSIONS).map(([id, p]) => ({ id, name: p.name, numerals: p.numerals })) },
   }));
+
+  r.add('GET', `${API}/repertoire`, ({ query }) => ({ body: { ...findRepertoire(query), families: FAMILIES } }));
 
   // ---- pieces
   r.add('GET', `${API}/pieces`, ({ query }) => {
@@ -91,7 +115,6 @@ export function createApp({ dataDir = path.join(ROOT, 'data'), seed = true } = {
   r.add('PATCH', `${API}/pieces/:id`, async ({ params, body }) => {
     const cur = getPiece(params.id);
     const patch = await body();
-    if (!patch || typeof patch !== 'object' || Array.isArray(patch)) throw new ApiError(400, 'validation_failed', 'A PATCH body must be a JSON object with the fields to change.');
     return { body: pieces.replace(params.id, validatePiece({ ...strip(cur), ...patch })) };
   });
   r.add('DELETE', `${API}/pieces/:id`, ({ params, query }) => {
@@ -129,28 +152,36 @@ export function createApp({ dataDir = path.join(ROOT, 'data'), seed = true } = {
   r.add('GET', `${API}/recordings`, ({ query }) => ({
     body: recordings.list({ ...paging(query), filter: (x) => !query.pieceId || x.pieceId === query.pieceId }),
   }));
-  r.add('POST', `${API}/recordings`, async ({ body }) => ({ status: 201, body: recordings.create(checkPieceRef(validateRecording(await body()))) }));
+  r.add('POST', `${API}/recordings`, async ({ body }) => {
+    const data = checkPieceRef(validateRecording(await body()));
+    return { status: 201, body: recordings.create({ ...data, file: writeMidi(data) }) };
+  });
   r.add('GET', `${API}/recordings/:id`, ({ params }) => ({ body: recordings.get(params.id) }));
   r.add('PUT', `${API}/recordings/:id`, async ({ params, body }) => {
-    recordings.get(params.id);
+    const old = recordings.get(params.id);
+    const data = checkPieceRef(validateRecording(await body()));
     analyses.items.delete(params.id); analyses.save();
-    return { body: recordings.replace(params.id, checkPieceRef(validateRecording(await body()))) };
+    dropFile(old);
+    return { body: recordings.replace(params.id, { ...data, file: writeMidi(data) }) };
   });
   r.add('PATCH', `${API}/recordings/:id`, async ({ params, body }) => {
     const cur = recordings.get(params.id);
     const patch = await body();
-    if (!patch || typeof patch !== 'object' || Array.isArray(patch)) throw new ApiError(400, 'validation_failed', 'A PATCH body must be a JSON object with the fields to change.');
+    const { file: _old, ...rest } = strip(cur);
+    const data = checkPieceRef(validateRecording({ ...rest, ...patch }));
     analyses.items.delete(params.id); analyses.save();
-    return { body: recordings.replace(params.id, checkPieceRef(validateRecording({ ...strip(cur), ...patch }))) };
+    dropFile(cur);
+    return { body: recordings.replace(params.id, { ...data, file: writeMidi(data) }) };
   });
   r.add('DELETE', `${API}/recordings/:id`, ({ params }) => {
+    dropFile(recordings.get(params.id));
     recordings.delete(params.id);
     if (analyses.find(params.id)) analyses.delete(params.id);
   });
   r.add('POST', `${API}/recordings/:id/analyze`, async ({ params, body }) => {
     const rec = recordings.get(params.id);
     const b = await body({ required: false });
-    const pieceId = b.pieceId ?? rec.pieceId;
+    const pieceId = b.pieceId === undefined ? rec.pieceId : needId(b.pieceId, 'pieceId', 'piece');
     if (!pieceId) {
       throw new ApiError(422, 'no_piece_to_compare', 'This recording is not linked to a piece, so there is nothing to compare it with.', { hint: 'Send {"pieceId":"<id>"} in the body, or set pieceId on the recording.' });
     }
@@ -161,6 +192,14 @@ export function createApp({ dataDir = path.join(ROOT, 'data'), seed = true } = {
     const a = analyses.find(params.id);
     if (!a) throw new ApiError(404, 'analysis_not_found', `Recording "${params.id}" has not been analyzed yet.`, { hint: `Run POST /api/v1/recordings/${params.id}/analyze first.` });
     return { body: a };
+  });
+  // download the take as a standard MIDI file (re-created on disk if it was never written or was deleted)
+  r.add('GET', `${API}/recordings/:id/midi`, ({ params }) => {
+    let rec = recordings.get(params.id);
+    if (!rec.file || !fs.existsSync(rec.file.path)) {
+      rec = recordings.replace(rec.id, { ...strip(rec), file: writeMidi(rec, rec.file && rec.file.name) });
+    }
+    return { raw: { headers: { 'Content-Type': 'audio/midi', 'Content-Disposition': `attachment; filename="${rec.file.name}"` }, buffer: fs.readFileSync(rec.file.path) } };
   });
   r.add('POST', `${API}/recordings/:id/to-piece`, async ({ params, body, query }) => {
     const rec = recordings.get(params.id);
@@ -175,7 +214,7 @@ export function createApp({ dataDir = path.join(ROOT, 'data'), seed = true } = {
     const params = validateGenerateParams(b);
     let weak = [];
     if (b.basedOnRecordingId !== undefined) {
-      const rec = recordings.get(b.basedOnRecordingId);
+      const rec = recordings.get(needId(b.basedOnRecordingId, 'basedOnRecordingId', 'recording'));
       let a = analyses.find(rec.id);
       if (!a) {
         if (!rec.pieceId) throw new ApiError(422, 'no_piece_to_compare', `Recording "${rec.id}" has no piece to analyze against, so its weak spots are unknown.`, { hint: 'Analyze it first with POST /recordings/:id/analyze and a pieceId.' });
@@ -190,24 +229,29 @@ export function createApp({ dataDir = path.join(ROOT, 'data'), seed = true } = {
   });
 
   const server = http.createServer(async (req, res) => {
+    req.id = crypto.randomUUID().slice(0, 8);
+    res.setHeader('X-Request-Id', req.id);
     try {
-      const url = new URL(req.url, 'http://localhost');
+      let url;
+      try { url = new URL(req.url, 'http://localhost'); } catch {
+        throw new ApiError(400, 'bad_url', `The request URL "${String(req.url).slice(0, 80)}" cannot be parsed.`, { hint: 'Check the address for stray characters.' });
+      }
       if (url.pathname === API || url.pathname.startsWith(`${API}/`)) return await r.handle(req, res, url);
       if (url.pathname.startsWith('/api')) throw new ApiError(404, 'unknown_api_version', `"${url.pathname}" is not a known API path.`, { hint: 'The API lives under /api/v1.' });
       return serveStatic(req, res, url);
-    } catch (e) { return sendError(res, e); }
+    } catch (e) { return sendError(res, e, req); }
   });
   server.app = { pieces, recordings, analyses };
   return server;
 }
 
 function serveStatic(req, res, url) {
-  if (req.method !== 'GET' && req.method !== 'HEAD') throw Object.assign(new ApiError(405, 'method_not_allowed', `${req.method} is not allowed for web pages. Use GET.`), { headers: { Allow: 'GET, HEAD' } });
+  if (req.method !== 'GET' && req.method !== 'HEAD') throw Object.assign(new ApiError(405, 'method_not_allowed', `${req.method} is not allowed for web pages (${url.pathname}). Use GET.`, { hint: 'Web pages are read-only; send data to the JSON API under /api/v1 instead.' }), { headers: { Allow: 'GET, HEAD' } });
   let rel;
-  try { rel = decodeURIComponent(url.pathname); } catch { throw new ApiError(400, 'bad_path', 'The URL contains invalid percent-encoding.'); }
+  try { rel = decodeURIComponent(url.pathname); } catch { throw new ApiError(400, 'bad_path', `The URL path "${url.pathname}" has invalid percent-encoding.`, { hint: 'Encode special characters properly, for example a space is %20.' }); }
   if (rel.endsWith('/')) rel += 'index.html';
   const file = path.normalize(path.join(PUBLIC, rel));
-  if (!file.startsWith(PUBLIC + path.sep)) throw new ApiError(403, 'forbidden', 'That path is outside the public folder.');
+  if (!file.startsWith(PUBLIC + path.sep)) throw new ApiError(403, 'forbidden', `The path "${url.pathname}" points outside the public folder and cannot be served.`, { hint: 'Only files under /public are available; open / for the app.' });
   if (!fs.existsSync(file) || !fs.statSync(file).isFile()) throw new ApiError(404, 'file_not_found', `There is no page or file at ${url.pathname}.`, { hint: 'Open / for the app.' });
   res.writeHead(200, { 'Content-Type': MIME[path.extname(file)] || 'application/octet-stream', 'Cache-Control': 'no-cache' });
   if (req.method === 'HEAD') return res.end();

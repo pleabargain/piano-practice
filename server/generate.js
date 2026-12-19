@@ -1,4 +1,4 @@
-import { ApiError } from './errors.js';
+import { ApiError, show } from './errors.js';
 import { KEYS, PROGRESSIONS, resolveChord, trebleVoicing, bassNotes } from './theory.js';
 import { TIME_SIGNATURES, barLength, figureOf } from './rhythm.js';
 
@@ -57,7 +57,7 @@ export function validateGenerateParams(input) {
   const o = input && typeof input === 'object' && !Array.isArray(input) ? input : {};
   const bad = (field, problem) => { throw new ApiError(400, 'invalid_generate_params', `${field}: ${problem}`, { hint: 'See docs/API.md, POST /api/v1/generate.', details: [{ field, problem }] }); };
   const key = o.key ?? 'C';
-  if (!KEYS[key]) bad('key', `"${key}" is not supported. Use one of: ${Object.keys(KEYS).join(', ')}.`);
+  if (!KEYS[key]) bad('key', `${show(key)} is not supported. Use one of: ${Object.keys(KEYS).join(', ')}.`);
   const timeSignature = o.timeSignature ?? [4, 4];
   if (!TIME_SIGNATURES.some((t) => t[0] === timeSignature[0] && t[1] === timeSignature[1])) bad('timeSignature', `must be one of ${TIME_SIGNATURES.map((t) => `[${t}]`).join(', ')}.`);
   const tempo = o.tempo ?? 80;

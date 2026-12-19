@@ -18,24 +18,24 @@ export function audioCtx() {
   return audio;
 }
 
-export function click(ctx, when, accent) {
+export function click(ctx, when, accent, dest = ctx.destination) {
   const o = ctx.createOscillator(), g = ctx.createGain();
   o.frequency.value = accent ? 1500 : 1000;
   g.gain.setValueAtTime(0.0001, when);
   g.gain.exponentialRampToValueAtTime(accent ? 0.6 : 0.35, when + 0.002);
   g.gain.exponentialRampToValueAtTime(0.0001, when + 0.06);
-  o.connect(g).connect(ctx.destination);
+  o.connect(g).connect(dest);
   o.start(when); o.stop(when + 0.08);
 }
 
-export function tone(ctx, when, midi, dur, vol = 0.12) {
+export function tone(ctx, when, midi, dur, vol = 0.12, dest = ctx.destination) {
   const o = ctx.createOscillator(), g = ctx.createGain();
   o.type = 'triangle';
   o.frequency.value = 440 * 2 ** ((midi - 69) / 12);
   g.gain.setValueAtTime(0.0001, when);
   g.gain.exponentialRampToValueAtTime(vol, when + 0.01);
   g.gain.exponentialRampToValueAtTime(0.0001, when + Math.max(0.08, dur));
-  o.connect(g).connect(ctx.destination);
+  o.connect(g).connect(dest);
   o.start(when); o.stop(when + Math.max(0.1, dur) + 0.05);
 }
 
@@ -52,6 +52,8 @@ export class NoteInput {
   }
 
   onNote(fn) { this.listeners.add(fn); return () => this.listeners.delete(fn); }
+  // lets on-screen keys use exactly the same path as a real keyboard
+  inject(type, note) { this._emit(type, note, type === 'on' ? 90 : 0, performance.now()); }
   _emit(type, note, velocity, time) { for (const fn of this.listeners) fn({ type, note, velocity, time }); }
 
   static get supported() { return typeof navigator !== 'undefined' && typeof navigator.requestMIDIAccess === 'function'; }
@@ -157,6 +159,7 @@ export class NoteInput {
 // Records notes relative to the downbeat of bar 1 (after the count-in).
 export class Recorder {
   constructor(input) { this.input = input; this.active = null; }
+  noteCount() { return this.active ? this.active.events.length : 0; }
 
   start({ tempo, beatsPerBar, countInBeats, totalBeats, metronome, onBeat, onStop }) {
     if (this.active) throw new MidiError('A recording is already running.', 'Stop it first.');
@@ -215,9 +218,11 @@ export function playPiece(piece, { onBeat, onDone } = {}) {
   const beatSec = 60 / piece.tempo;
   const len = (piece.timeSignature[0] * 4) / piece.timeSignature[1];
   const t0 = ctx.currentTime + 0.1;
+  const bus = ctx.createGain();
+  bus.connect(ctx.destination);
   piece.measures.forEach((m, bi) => {
-    for (const hand of ['treble', 'bass']) for (const ev of m[hand]) for (const p of ev.pitches) tone(ctx, t0 + (bi * len + ev.beat) * beatSec, p, ev.duration * beatSec * 0.95, hand === 'bass' ? 0.16 : 0.09);
-    for (let b = 0; b < len; b++) click(ctx, t0 + (bi * len + b) * beatSec, b === 0);
+    for (const hand of ['treble', 'bass']) for (const ev of m[hand]) for (const p of ev.pitches) tone(ctx, t0 + (bi * len + ev.beat) * beatSec, p, ev.duration * beatSec * 0.95, hand === 'bass' ? 0.16 : 0.09, bus);
+    for (let b = 0; b < len; b++) click(ctx, t0 + (bi * len + b) * beatSec, b === 0, bus);
   });
   const total = piece.measures.length * len;
   const startPerf = performance.now() + 100;
@@ -226,5 +231,5 @@ export function playPiece(piece, { onBeat, onDone } = {}) {
     if (beats >= total) { clearInterval(timer); onDone && onDone(); return; }
     if (beats >= 0) onBeat && onBeat(beats);
   }, 40);
-  return () => { clearInterval(timer); onDone && onDone(); };
+  return () => { clearInterval(timer); bus.disconnect(); onDone && onDone(); };
 }

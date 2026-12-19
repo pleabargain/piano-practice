@@ -29,8 +29,9 @@ export class Collection {
       fs.writeFileSync(tmp, JSON.stringify([...this.items.values()], null, 2));
       fs.renameSync(tmp, this.file);
     } catch (e) {
-      throw new ApiError(500, 'storage_failed', `Could not save ${this.name} to disk (${e.code || e.message}).`, {
+      throw new ApiError(500, 'storage_failed', `Could not save ${this.name} to ${this.file} (${e.code || e.message}).`, {
         hint: 'Check that the data folder is writable and the disk is not full.',
+        details: [{ field: 'file', problem: `${this.file}: ${e.code || ''} ${e.message}` }],
       });
     }
   }

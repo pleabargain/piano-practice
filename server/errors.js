@@ -11,11 +11,24 @@ export class ApiError extends Error {
   }
 }
 
-export function errorBody(err) {
+// req (optional) adds the request id, method and path so a report can be matched to the server log.
+export function errorBody(err, req) {
   const body = { code: err.code, message: err.message };
   if (err.hint) body.hint = err.hint;
   if (err.details && err.details.length) body.details = err.details;
+  if (req) {
+    body.requestId = req.id;
+    body.request = `${req.method} ${String(req.url).split('?')[0]}`;
+  }
   return { error: body };
+}
+
+// Show a value the user sent inside a message: JSON, shortened, never "[object Object]".
+export function show(v) {
+  let s;
+  try { s = JSON.stringify(v); } catch { s = String(v); }
+  if (s === undefined) s = v === undefined ? '(missing)' : String(v);
+  return s.length > 60 ? `${s.slice(0, 57)}…` : s;
 }
 
 export const notFound = (resource, id) =>

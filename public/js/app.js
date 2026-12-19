@@ -2,6 +2,8 @@ import { api, ApiClientError } from './api.js';
 import { renderStaff, statusKey } from './staff.js';
 import { NoteInput, Recorder, MidiError, KEYBOARD_HELP, playPiece, audioCtx, tone } from './midi.js';
 import { createKeyboard, noteName as keyName } from './keyboard.js';
+import { buildSteps, evaluate, describeStep, describeFeedback } from './playalong.js';
+import { Mastery } from './mastery.js';
 
 const $ = (id) => document.getElementById(id);
 const esc = (s) => String(s ?? '').replace(/[&<>"]/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;' })[c]);
@@ -9,10 +11,13 @@ const barLen = (p) => (p.timeSignature[0] * 4) / p.timeSignature[1];
 
 // ---------- errors & toasts
 function errorHtml(e) {
-  const msg = e instanceof ApiClientError || e instanceof MidiError ? e.message : `Something unexpected went wrong: ${e && e.message ? e.message : e}`;
-  const hint = e.hint ? `<div>${esc(e.hint)}</div>` : '';
+  const known = e instanceof ApiClientError || e instanceof MidiError;
+  const frame = !known && e && e.stack ? String(e.stack).split('\n').find((l) => l.trim().startsWith('at ')) : '';
+  const msg = known ? e.message : `Unexpected error in the page: ${(e && e.name) || 'Error'}: ${e && e.message ? e.message : e}${frame ? ` (${frame.trim()})` : ''}`;
+  const hint = known ? (e.hint ? `<div>${esc(e.hint)}</div>` : '') : '<div>This is a bug. Press F12 and open the Console for the full stack trace, then report it.</div>';
+  const ref = e && e.requestId ? `<div class="ref">Reference ${esc(e.requestId)} · ${esc(e.request || '')}: search the server console for [${esc(e.requestId)}]</div>` : e && e.request ? `<div class="ref">${esc(e.request)}</div>` : '';
   const details = e.details && e.details.length ? `<ul>${e.details.map((d) => `<li><code>${esc(d.field)}</code>: ${esc(d.problem)}</li>`).join('')}</ul>` : '';
-  return `<div class="error"><button class="close" aria-label="Dismiss">×</button><strong>${esc(msg)}</strong>${hint}${details}</div>`;
+  return `<div class="error"><button class="close" aria-label="Dismiss">×</button><strong>${esc(msg)}</strong>${hint}${details}${ref}</div>`;
 }
 function showError(e, target = $('errors')) {
   console.error(e);
@@ -35,6 +40,7 @@ const state = { pieces: [], progressions: null, practice: { piece: null, analysi
 // ---------- routing
 const views = ['library', 'practice', 'recordings', 'generate'];
 async function route() {
+  if (typeof along !== 'undefined' && along.active) alongStop();
   const [view = 'library', a, b, c] = location.hash.slice(1).split('/');
   const v = views.includes(view) ? view : 'library';
   for (const n of views) $(`view-${n}`).hidden = n !== v;
@@ -155,6 +161,7 @@ async function selectPiece(id, recordingId) {
     showAnalysis(a);
   }
   drawPractice();
+  if (!recordingId && !recorder.active) recInfoIdle();
 }
 
 function drawPractice() {
@@ -180,7 +187,7 @@ function showAnalysis(a) {
       <div class="panel"><strong>Accuracy per bar</strong>
         <div class="barchart" style="margin-bottom:22px">${a.bars.map((b) => `<div style="height:${Math.max(3, ((b.accuracy ?? 0) / maxBar) * 100)}%;${(b.accuracy ?? 0) < 70 ? 'background:#dc2626' : ''}" title="Bar ${b.bar}: ${b.accuracy ?? '-'}%"><small>${b.bar}</small></div>`).join('')}</div>
         <strong>Rhythm figures (weakest first)</strong>
-        <table>${a.figures.slice(0, 6).map((f) => `<tr><td>${esc(f.figure)}</td><td>${f.count}×</td><td>${f.score}%</td></tr>`).join('')}</table></div>
+        <table>${a.figures.slice(0, 6).map((f) => `<tr><td>${esc(f.figure)}</td><td>${f.count}×</td><td>${f.score}%</td><td><button class="small" data-fig="${esc(f.figure)}" title="Real pieces that use this rhythm">🎼 Pieces</button></td></tr>`).join('')}</table></div>
     </div>`;
   $('fb-gen').onclick = () => { location.hash = `#generate/${a.recordingId}`; };
 }
@@ -188,7 +195,7 @@ function showAnalysis(a) {
 // ---------- keyboard + lighting
 const piano = createKeyboard($('piano'), {
   onKeyClick: (m, down) => {
-    if (down) { held.add(m); piano.userOn(m); beep(m); } else { held.forEach((k) => piano.userOff(k)); held.clear(); }
+    if (down) { held.add(m); beep(m); input.inject('on', m); } else { held.forEach((k) => input.inject('off', k)); held.clear(); }
   },
 });
 const held = new Set();
@@ -236,19 +243,110 @@ function clearLights() {
 }
 
 
+// ---------- mastery (shared by Record, Play-along and Listen)
+const mastery = new Mastery();
+const loopSettings = () => ({ loop: $('pr-loop').checked, target: Number($('pr-master').value), pass: Number($('pr-pass').value) });
+function masteryCard({ clean, detail, rule }) {
+  const { target } = loopSettings();
+  const done = mastery.isMastered(target);
+  const last = mastery.history[mastery.history.length - 1];
+  return `<div class="panel mastery"><div class="score">${done ? '🎉 Mastered!' : clean ? '✅ Clean run' : '👍 Keep going'}</div>
+    <div class="meta">Run ${last.run}: ${esc(detail)} · clean runs in a row: <span class="dots">${mastery.dots(target)}</span> (goal ${target}, ${esc(rule)})</div>
+    <div class="meta">History: ${mastery.history.map((h) => `run ${h.run}: ${h.clean ? 'clean' : 'not yet'} (${esc(h.label)})`).join(' · ')}</div>
+    <p>${done ? 'You played it cleanly ' + target + ' times in a row. Try a harder level or a faster tempo.' : loopSettings().loop ? 'Looping: the next run starts automatically. Press the button again to stop.' : 'Loop is off: press the button for another run, or turn on 🔁 Loop until mastered.'}</p></div>`;
+}
+
+// ---------- play along (the music waits for you; any chord inversion counts)
+const along = { active: false, steps: [], i: 0, fresh: new Set(), runSlips: 0, runs: 0, streak: 0, history: [], timer: null };
+
+function alongShow(msg) {
+  const step = along.steps[along.i];
+  const piece = state.practice.piece;
+  state.practice.staff.setPlayhead(step.bar - 1, step.beat);
+  state.practice.staff.setActive(new Set(step.ids), step.chordKey);
+  piano.setGuide($('pr-guide').checked ? step.pitches : new Map());
+  $('pr-status').innerHTML = `<span class="step">Step ${along.i + 1} of ${along.steps.length}</span> ${esc(describeStep(step, piece.key))}${msg ? `<div class="sub">${esc(msg)}</div>` : '<div class="sub">Play the keys and hold them together. Any inversion or octave is fine.</div>'}`;
+  $('pr-progress').firstElementChild.style.width = `${(along.i / along.steps.length) * 100}%`;
+}
+
+function alongStart(fresh = true) {
+  const piece = state.practice.piece;
+  if (!piece) throw new ApiClientError('Choose a piece first.', { hint: 'Pick one from the Piece menu.' });
+  if (recorder.active) throw new ApiClientError('A recording is in progress.', { hint: 'Press Stop first.' });
+  if (listening) listening();
+  along.steps = buildSteps(piece);
+  if (!along.steps.length) throw new ApiClientError('This piece has no notes to play along with.', { hint: 'Choose a piece that has notes.' });
+  if (fresh) { mastery.reset(); $('pr-feedback').innerHTML = ''; }
+  Object.assign(along, { active: true, i: 0, runSlips: 0 });
+  along.fresh.clear();
+  $('pr-progress').hidden = false;
+  $('pr-along').textContent = '■ Stop play-along'; $('pr-along').classList.add('on');
+  if (fresh) toast('Play-along: the music waits for you. Any chord inversion counts.');
+  alongShow();
+}
+
+function alongStop() {
+  clearTimeout(along.timer);
+  along.active = false;
+  $('pr-along').textContent = '🎯 Play along'; $('pr-along').classList.remove('on');
+  $('pr-progress').hidden = true;
+  piano.setWrong(new Set());
+  clearLights();
+  if (state.practice.staff) state.practice.staff.clearPlayhead();
+  $('pr-status').textContent = '';
+}
+
+function alongFinish() {
+  const { loop, target } = loopSettings();
+  const clean = along.runSlips === 0;
+  mastery.finish({ clean, label: clean ? 'no slips' : `${along.runSlips} slip${along.runSlips > 1 ? 's' : ''}` });
+  const next = mastery.next({ loop, target });
+  $('pr-feedback').innerHTML = masteryCard({ clean, detail: clean ? 'no slips' : `${along.runSlips} slip${along.runSlips > 1 ? 's' : ''} (wrong notes)`, rule: 'no wrong notes' });
+  if (next !== 'repeat') { alongStop(); if (next === 'mastered') toast('Mastered! 🎉'); return; }
+  $('pr-status').textContent = clean ? 'Clean! Next run starting…' : 'Next run starting…';
+  clearLights(); piano.setGuide(new Map());
+  along.timer = setTimeout(() => { try { alongStart(false); } catch (e) { showError(e); } }, 1800);
+}
+
+input.onNote((e) => {
+  if (!along.active || !along.steps[along.i]) return;
+  if (e.type === 'on') along.fresh.add(e.note); else along.fresh.delete(e.note);
+  const step = along.steps[along.i];
+  const res = evaluate(step, [...along.fresh]);
+  piano.setWrong(new Set(res.wrong));
+  if (e.type === 'on' && res.wrong.includes(e.note)) along.runSlips++;
+  if (res.done) {
+    along.fresh.clear(); piano.setWrong(new Set());
+    along.i++;
+    if (along.i >= along.steps.length) alongFinish(); else alongShow('✓ Correct! Next chord…');
+  } else if (along.fresh.size) alongShow(describeFeedback(res, step, state.practice.piece.key));
+});
+$('pr-along').onclick = guard(async () => { if (along.active) alongStop(); else alongStart(true); });
+
 let listening = null;
-$('pr-listen').onclick = guard(async () => {
-  if (listening) { listening(); return; }
-  if (recorder.active) throw new ApiClientError('A recording is in progress.', { hint: 'Press Stop first, then Listen.' });
+let listenStopped = false;
+function startListen() {
   const piece = { ...state.practice.piece, tempo: Number($('pr-tempo').value) };
   if (!(piece.tempo >= 20 && piece.tempo <= 300)) throw new ApiClientError('Tempo must be between 20 and 300 BPM.', { hint: 'Change the Tempo box.' });
   const evs = schedule(piece);
   const len = barLen(piece);
-  $('pr-listen').textContent = '■ Stop';
+  const label = () => { $('pr-listen').textContent = '■ Stop'; };
+  label();
   listening = playPiece(piece, {
     onBeat: (b) => { state.practice.staff.setPlayhead(Math.floor(b / len), b % len); lightAt(piece, evs, b, true); },
-    onDone: () => { listening = null; $('pr-listen').textContent = '▶ Listen'; state.practice.staff.clearPlayhead(); clearLights(); $('pr-status').textContent = ''; },
+    onDone: () => {
+      listening = null; state.practice.staff.clearPlayhead(); clearLights(); $('pr-status').textContent = '';
+      if (loopSettings().loop && !listenStopped) { try { startListen(); return; } catch (e) { showError(e); } }
+      $('pr-listen').textContent = '▶ Listen';
+    },
   });
+}
+$('pr-listen').onclick = guard(async () => {
+  if (listening) { listenStopped = true; listening(); return; }
+  if (recorder.active) throw new ApiClientError('A recording is in progress.', { hint: 'Press Stop first, then Listen.' });
+  if (along.active) alongStop();
+  listenStopped = false;
+  startListen();
 });
 
 // ---------- MIDI connection panel
@@ -326,10 +424,45 @@ renderMidi(input.report());
 // If the browser already remembers permission, connect silently on load (and keep watching for hot-plugged devices).
 NoteInput.permission().then((p) => { if (p === 'granted') connectMidi({ quiet: true, waitMs: 1500 }).catch(showError); else if (p === 'denied') renderMidi(input.report(), new MidiError('MIDI access is blocked for this site in the browser.', 'Click the icon left of the address bar → Site settings → MIDI devices → Allow, then reload.')); });
 
-$('pr-record').onclick = guard(async () => {
+// ---------- recording: file panel + loop
+const copyable = (text) => `<code>${esc(text)}</code> <button class="small" data-copy="${esc(text)}" title="Copy">Copy</button>`;
+function recInfoIdle() {
+  const dir = state.recordingsDir ? copyable(state.recordingsDir) : 'the app\'s data/recordings folder';
+  const p = state.practice.piece;
+  $('pr-rec-info').innerHTML = `<div class="recinfo idle">🎙 Each take is saved automatically as a MIDI file named <code>${esc(p ? p.title.toLowerCase().replace(/[^a-z0-9]+/g, '-').replace(/^-+|-+$/g, '').slice(0, 40) : 'piece')}-recording-<i>notes</i>-notes-<i>date</i>.mid</code> in ${dir}</div>`;
+}
+function recInfoRecording(piece) {
+  $('pr-rec-info').innerHTML = `<div class="recinfo live"><span class="rec-dot"></span> <b>Recording</b> "${esc(piece.title)}" · <span id="rec-count">0</span> notes so far. The file name is created when you stop.</div>`;
+}
+function recInfoSaved(rec, piece, a) {
+  const f = rec.file;
+  $('pr-rec-info').innerHTML = `<div class="recinfo saved"><div class="recinfo-title">✅ Take saved as a MIDI file</div><dl>
+    <dt>Piece</dt><dd>${esc(piece.title)}</dd>
+    <dt>File name</dt><dd>${copyable(f.name)}</dd>
+    <dt>Location</dt><dd>${copyable(f.folder)}</dd>
+    <dt>Contents</dt><dd>${f.notes} notes · ${rec.tempo} BPM · ${(f.bytes / 1024).toFixed(1)} KB${a ? ` · score ${a.summary.overall}%` : ''}</dd></dl>
+    <a class="btn primary" href="/api/v1/recordings/${esc(rec.id)}/midi" download="${esc(f.name)}">⬇ Download .mid</a>
+    <a class="btn" href="#recordings">All recordings</a></div>`;
+}
+$('pr-rec-info').addEventListener('click', guard(async (e) => {
+  const b = e.target.closest('button[data-copy]');
+  if (!b) return;
+  try { await navigator.clipboard.writeText(b.dataset.copy); toast('Copied'); } catch (err) {
+    throw new ApiClientError(`Could not copy to the clipboard (${err && err.message ? err.message : err}).`, { hint: 'Select the text and press Ctrl+C instead.' });
+  }
+}));
+
+let recLoopTimer = null;
+function cancelRecLoop(message) {
+  clearTimeout(recLoopTimer); recLoopTimer = null;
+  $('pr-record').textContent = '● Record'; $('pr-record').classList.remove('on');
+  $('pr-status').textContent = message || '';
+}
+
+async function startRecording({ continuing = false } = {}) {
   const btn = $('pr-record');
-  if (recorder.active) { recorder.stop(); return; }
-  if (listening) listening();
+  if (listening) { listenStopped = true; listening(); }
+  if (along.active) alongStop();
   const piece = state.practice.piece;
   if (!piece) throw new ApiClientError('Choose a piece before recording.', { hint: 'Pick one from the Piece menu.' });
   const tempo = Number($('pr-tempo').value);
@@ -338,12 +471,15 @@ $('pr-record').onclick = guard(async () => {
   if (!Number.isInteger(countIn) || countIn < 0 || countIn > 8) throw new ApiClientError('Count-in must be a whole number from 0 to 8 beats.', { hint: 'Change the Count-in box.' });
   const len = barLen(piece);
   const recEvs = schedule(piece);
-  state.practice.analysis = null; $('pr-feedback').innerHTML = ''; drawPractice();
+  if (!continuing) { mastery.reset(); $('pr-feedback').innerHTML = ''; }
+  state.practice.analysis = null; drawPractice();
   btn.textContent = '■ Stop'; btn.classList.add('on');
+  recInfoRecording(piece);
   recorder.start({
     tempo, beatsPerBar: piece.timeSignature[0], countInBeats: countIn, totalBeats: piece.measures.length * len, metronome: $('pr-metro').checked,
     onBeat: (b, counting) => {
-      $('pr-status').textContent = counting ? `Count-in… ${Math.ceil(-b)}` : `Recording: bar ${Math.min(piece.measures.length, Math.floor(b / len) + 1)}`;
+      const c = $('rec-count'); if (c) c.textContent = recorder.noteCount();
+      $('pr-status').textContent = counting ? `Count-in… ${Math.ceil(-b)}` : `Recording${mastery.runs ? ` (run ${mastery.runs + 1})` : ''}: bar ${Math.min(piece.measures.length, Math.floor(b / len) + 1)}`;
       if (!counting) {
         state.practice.staff.setPlayhead(Math.floor(b / len), b % len);
         if ($('pr-guide').checked) lightAt(piece, recEvs, b, false);
@@ -354,8 +490,8 @@ $('pr-record').onclick = guard(async () => {
       state.practice.staff.clearPlayhead();
       clearLights();
       if (!events.length) {
-        $('pr-status').textContent = '';
-        throw new MidiError('No notes were captured.', 'Check that your MIDI keyboard is connected (press Connect MIDI) or play with the computer keys A S D F G H J K, and that you started playing after the count-in.');
+        $('pr-status').textContent = ''; recInfoIdle();
+        throw new MidiError('No notes were captured.', 'Check that your MIDI keyboard is connected (open the MIDI ⚙ menu in the top corner) or play with the computer keys A S D F G H J K, and that you started playing after the count-in.');
       }
       $('pr-status').textContent = 'Saving and analyzing…';
       const rec = await api.post('/recordings', { title: `Take ${new Date().toLocaleString()}`, pieceId: piece.id, tempo, startedAt, events });
@@ -363,10 +499,34 @@ $('pr-record').onclick = guard(async () => {
       state.practice.analysis = a;
       $('pr-status').textContent = `Score: ${a.summary.overall}%`;
       drawPractice(); showAnalysis(a);
+      recInfoSaved(rec, piece, a);
       history.replaceState(null, '', `#practice/${piece.id}/recording/${rec.id}`);
+
+      // mastery: a run is clean when the score reaches the pass mark
+      const { loop, target, pass } = loopSettings();
+      const clean = a.summary.overall >= pass;
+      mastery.finish({ clean, label: `${a.summary.overall}%` });
+      $('pr-feedback').insertAdjacentHTML('afterbegin', masteryCard({ clean, detail: `score ${a.summary.overall}% (pass mark ${pass}%)`, rule: `score ≥ ${pass}%` }));
+      const next = mastery.next({ loop, target });
+      if (next === 'mastered') { toast('Mastered! 🎉'); return; }
+      if (next === 'stop') return;
+      btn.textContent = '■ Cancel loop'; btn.classList.add('on');
+      let n = 3;
+      const tick = () => {
+        $('pr-status').textContent = `Score ${a.summary.overall}%. Next take in ${n}… (press Cancel loop to stop)`;
+        if (n-- <= 0) { recLoopTimer = null; startRecording({ continuing: true }).catch(showError); } else recLoopTimer = setTimeout(tick, 1000);
+      };
+      tick();
     }),
   });
+}
+
+$('pr-record').onclick = guard(async () => {
+  if (recorder.active) { recorder.stop(); return; }
+  if (recLoopTimer) { cancelRecLoop('Loop cancelled.'); return; }
+  await startRecording();
 });
+api.get('/health').then((h) => { state.recordingsDir = h.recordingsDir; if (!recorder.active) recInfoIdle(); }).catch(() => recInfoIdle());
 
 // ---------- recordings
 async function showRecordings() {
@@ -374,9 +534,9 @@ async function showRecordings() {
   const byId = Object.fromEntries(pieces.items.map((p) => [p.id, p]));
   if (!recs.items.length) { $('rec-list').innerHTML = '<div class="empty">No recordings yet. Record a take in Practice.</div>'; return; }
   $('rec-list').innerHTML = `<table><tr><th>Take</th><th>Piece</th><th>Tempo</th><th>Notes</th><th>Actions</th></tr>${recs.items.map((r) => `
-    <tr data-id="${r.id}"><td>${esc(r.title)}<div class="meta">${new Date(r.createdAt).toLocaleString()}</div></td>
+    <tr data-id="${r.id}"><td>${esc(r.title)}<div class="meta">${new Date(r.createdAt).toLocaleString()}</div>${r.file ? `<div class="meta mono" title="${esc(r.file.path)}">${esc(r.file.name)}</div>` : ''}</td>
     <td>${r.pieceId && byId[r.pieceId] ? esc(byId[r.pieceId].title) : '<span class="meta">none</span>'}</td><td>${r.tempo}</td><td>${r.events.length}</td>
-    <td class="actions"><button class="small primary" data-act="view">View / analyze</button><button class="small" data-act="notate">Notate</button><button class="small" data-act="gen">Generate from this</button><button class="small" data-act="rename">Rename</button><button class="small danger" data-act="del">Delete</button></td></tr>`).join('')}</table>`;
+    <td class="actions"><button class="small primary" data-act="view">View / analyze</button><a class="btn small" href="/api/v1/recordings/${esc(r.id)}/midi" download title="Download as a .mid file">⬇ .mid</a><button class="small" data-act="notate">Notate</button><button class="small" data-act="gen">Generate from this</button><button class="small" data-act="rename">Rename</button><button class="small danger" data-act="del">Delete</button></td></tr>`).join('')}</table>`;
   state.recs = Object.fromEntries(recs.items.map((r) => [r.id, r]));
   state.pieceMap = byId;
 }
@@ -411,6 +571,23 @@ $('rec-list').addEventListener('click', guard(async (e) => {
     if (!confirm(`Delete "${rec.title}"? This cannot be undone.`)) return;
     await api.del(`/recordings/${id}`); toast('Recording deleted'); await showRecordings();
   }
+}));
+
+// ---------- real pieces for a rhythm (curated from web search, with a web-search link)
+async function showRepertoire(params) {
+  const r = await api.get(`/repertoire?${new URLSearchParams(params)}`);
+  const safe = (u) => (/^https:\/\//.test(u) ? u : '#');
+  $('rep-body').innerHTML = `<h2>🎼 ${esc(r.label)}</h2><p class="hint">${esc(r.note)}</p>` + r.items.map((p) => `
+    <div class="card" style="margin-bottom:8px"><h3>${esc(p.title)} <span class="meta">· ${esc(p.composer)}${p.timeSignature ? ` · ${esc(p.timeSignature)}` : ''}${p.level ? ` · ${esc(p.level)}` : ''}</span></h3>
+    <div>${esc(p.why)}</div><div class="meta">Source: ${p.sources.map((x) => `<a href="${safe(x.url)}" target="_blank" rel="noopener noreferrer">${esc(x.label)}</a>`).join(' · ')}</div></div>`).join('')
+    + `<p><a href="${safe(r.searchUrl)}" target="_blank" rel="noopener noreferrer">🔎 Search the web for more pieces with this rhythm</a></p>`;
+  $('rep-dialog').showModal();
+}
+$('rep-close').onclick = () => $('rep-dialog').close();
+$('rep-go').onclick = guard(() => showRepertoire({ family: $('rep-family').value }));
+$('pr-feedback').addEventListener('click', guard(async (e) => {
+  const b = e.target.closest('button[data-fig]');
+  if (b) await showRepertoire({ figure: b.dataset.fig });
 }));
 
 // ---------- generate

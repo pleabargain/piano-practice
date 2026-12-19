@@ -1,4 +1,4 @@
-import { Problems } from './errors.js';
+import { Problems, show } from './errors.js';
 import { KEYS, parseChord } from './theory.js';
 import { ALLOWED_DURATIONS, TIME_SIGNATURES, barLength } from './rhythm.js';
 
@@ -22,14 +22,14 @@ export function validatePiece(input) {
   out.title = typeof input.title === 'string' ? input.title.trim() : '';
 
   out.key = input.key ?? 'C';
-  if (!KEYS[out.key]) p.bad('key', `"${out.key}" is not supported. Use one of: ${Object.keys(KEYS).join(', ')}.`);
+  if (!KEYS[out.key]) p.bad('key', `${show(out.key)} is not supported. Use one of: ${Object.keys(KEYS).join(', ')}.`);
 
   out.timeSignature = input.timeSignature ?? [4, 4];
   const tsOk = Array.isArray(out.timeSignature) && TIME_SIGNATURES.some((t) => t[0] === out.timeSignature[0] && t[1] === out.timeSignature[1]);
-  if (!tsOk) p.bad('timeSignature', `must be one of ${TIME_SIGNATURES.map((t) => `[${t}]`).join(', ')} (got ${JSON.stringify(out.timeSignature)}).`);
+  if (!tsOk) p.bad('timeSignature', `must be one of ${TIME_SIGNATURES.map((t) => `[${t}]`).join(', ')} (got ${show(out.timeSignature)}).`);
 
   out.tempo = input.tempo ?? 80;
-  if (!isNum(out.tempo) || out.tempo < 20 || out.tempo > 300) p.bad('tempo', `must be a number from 20 to 300 BPM (got ${JSON.stringify(out.tempo)}).`);
+  if (!isNum(out.tempo) || out.tempo < 20 || out.tempo > 300) p.bad('tempo', `must be a number from 20 to 300 BPM (got ${show(out.tempo)}).`);
 
   out.tags = input.tags ?? [];
   if (!Array.isArray(out.tags) || out.tags.length > 10 || out.tags.some((t) => typeof t !== 'string' || !t.trim() || t.length > 30)) {
@@ -62,8 +62,8 @@ export function validatePiece(input) {
           const f = `measures[${bi}].${hand}[${ei}]`;
           if (!isObj(e)) { p.bad(f, 'must be an object {beat, duration, pitches}.'); return e; }
           let ok = true;
-          if (!isNum(e.beat) || e.beat < 0 || (e.beat * 4) % 1 !== 0) { p.bad(`${f}.beat`, `must be a number >= 0 on a sixteenth grid (multiple of 0.25), got ${JSON.stringify(e.beat)}.`); ok = false; }
-          if (!ALLOWED_DURATIONS.includes(e.duration)) { p.bad(`${f}.duration`, `must be one of ${ALLOWED_DURATIONS.join(', ')} beats, got ${JSON.stringify(e.duration)}.`); ok = false; }
+          if (!isNum(e.beat) || e.beat < 0 || (e.beat * 4) % 1 !== 0) { p.bad(`${f}.beat`, `must be a number >= 0 on a sixteenth grid (multiple of 0.25), got ${show(e.beat)}.`); ok = false; }
+          if (!ALLOWED_DURATIONS.includes(e.duration)) { p.bad(`${f}.duration`, `must be one of ${ALLOWED_DURATIONS.join(', ')} beats, got ${show(e.duration)}.`); ok = false; }
           if (!Array.isArray(e.pitches) || e.pitches.length > 6 || e.pitches.some((n) => !Number.isInteger(n) || n < 21 || n > 108)) {
             p.bad(`${f}.pitches`, 'must be an array of up to 6 MIDI note numbers between 21 and 108 (empty array = rest).'); ok = false;
           }
@@ -92,8 +92,8 @@ export function validatePiece(input) {
     out.chords = out.chords.map((c, i) => {
       const f = `chords[${i}]`;
       if (!isObj(c)) { p.bad(f, 'must be an object {bar, beat, symbol}.'); return c; }
-      if (!Number.isInteger(c.bar) || c.bar < 1 || c.bar > out.measures.length) p.bad(`${f}.bar`, `must be a bar number from 1 to ${out.measures.length} (got ${JSON.stringify(c.bar)}).`);
-      if (!isNum(c.beat) || c.beat < 0 || c.beat >= len) p.bad(`${f}.beat`, `must be >= 0 and < ${len} (got ${JSON.stringify(c.beat)}).`);
+      if (!Number.isInteger(c.bar) || c.bar < 1 || c.bar > out.measures.length) p.bad(`${f}.bar`, `must be a bar number from 1 to ${out.measures.length} (got ${show(c.bar)}).`);
+      if (!isNum(c.beat) || c.beat < 0 || c.beat >= len) p.bad(`${f}.beat`, `must be >= 0 and < ${len} (got ${show(c.beat)}).`);
       try { parseChord(c.symbol); } catch (e) { p.bad(`${f}.symbol`, e.message); }
       return { bar: c.bar, beat: c.beat, symbol: c.symbol };
     });
@@ -116,7 +116,7 @@ export function validateRecording(input) {
   out.pieceId = input.pieceId ?? null;
   if (out.pieceId !== null && typeof out.pieceId !== 'string') p.bad('pieceId', 'must be a piece id string or null.');
   out.tempo = input.tempo;
-  if (!isNum(out.tempo) || out.tempo < 20 || out.tempo > 300) p.bad('tempo', `is required: the BPM you played at, from 20 to 300 (got ${JSON.stringify(out.tempo)}).`);
+  if (!isNum(out.tempo) || out.tempo < 20 || out.tempo > 300) p.bad('tempo', `is required: the BPM you played at, from 20 to 300 (got ${show(out.tempo)}).`);
   out.startedAt = input.startedAt ?? new Date().toISOString();
   if (typeof out.startedAt !== 'string' || Number.isNaN(Date.parse(out.startedAt))) p.bad('startedAt', 'must be an ISO 8601 date string.');
   out.notes = input.notes ?? '';
@@ -129,11 +129,11 @@ export function validateRecording(input) {
     out.events = evs.map((e, i) => {
       const f = `events[${i}]`;
       if (!isObj(e)) { p.bad(f, 'must be an object {note, velocity, onMs, offMs}.'); return e; }
-      if (!Number.isInteger(e.note) || e.note < 0 || e.note > 127) p.bad(`${f}.note`, `must be a MIDI note number 0-127 (got ${JSON.stringify(e.note)}).`);
+      if (!Number.isInteger(e.note) || e.note < 0 || e.note > 127) p.bad(`${f}.note`, `must be a MIDI note number 0-127 (got ${show(e.note)}).`);
       const velocity = e.velocity ?? 80;
-      if (!Number.isInteger(velocity) || velocity < 1 || velocity > 127) p.bad(`${f}.velocity`, `must be an integer 1-127 (got ${JSON.stringify(e.velocity)}).`);
-      if (!isNum(e.onMs)) p.bad(`${f}.onMs`, `must be a number of milliseconds (got ${JSON.stringify(e.onMs)}).`);
-      if (!isNum(e.offMs) || (isNum(e.onMs) && e.offMs < e.onMs)) p.bad(`${f}.offMs`, `must be a number >= onMs (got ${JSON.stringify(e.offMs)}).`);
+      if (!Number.isInteger(velocity) || velocity < 1 || velocity > 127) p.bad(`${f}.velocity`, `must be an integer 1-127 (got ${show(e.velocity)}).`);
+      if (!isNum(e.onMs)) p.bad(`${f}.onMs`, `must be a number of milliseconds (got ${show(e.onMs)}).`);
+      if (!isNum(e.offMs) || (isNum(e.onMs) && e.offMs < e.onMs)) p.bad(`${f}.offMs`, `must be a number >= onMs (got ${show(e.offMs)}).`);
       return { note: e.note, velocity, onMs: e.onMs, offMs: e.offMs };
     });
   }

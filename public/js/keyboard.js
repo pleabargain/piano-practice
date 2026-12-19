@@ -45,6 +45,7 @@ export function createKeyboard(container, { onKeyClick } = {}) {
 
   const guide = new Map(); // midi -> 'treble' | 'bass'
   const user = new Set();
+  const wrong = new Set();
   const paint = (m) => {
     const el = els.get(m);
     if (!el) return;
@@ -52,6 +53,7 @@ export function createKeyboard(container, { onKeyClick } = {}) {
     el.classList.toggle('on-treble', g === 'treble');
     el.classList.toggle('on-bass', g === 'bass');
     el.classList.toggle('on-user', user.has(m));
+    el.classList.toggle('on-wrong', wrong.has(m));
     if (g || user.has(m)) el.dataset.lit = noteName(m); else delete el.dataset.lit;
   };
 
@@ -63,6 +65,8 @@ export function createKeyboard(container, { onKeyClick } = {}) {
       for (const [m, h] of pitches) guide.set(m, h);
       new Set([...before, ...guide.keys()]).forEach(paint);
     },
+    // notes the user is holding that do not belong to the current chord
+    setWrong(set) { const all = new Set([...wrong, ...set]); wrong.clear(); set.forEach((m) => wrong.add(m)); all.forEach(paint); },
     userOn(m) { user.add(m); paint(m); },
     userOff(m) { user.delete(m); paint(m); },
     clear() { const all = new Set([...guide.keys(), ...user]); guide.clear(); user.clear(); all.forEach(paint); },

@@ -1,4 +1,5 @@
 import { barLength, figureOf, round } from './rhythm.js';
+import { parseChord } from './theory.js';
 
 const SCORE = { good: 1, ok: 0.7, off: 0.35, wrong: 0, missed: 0 };
 
@@ -23,32 +24,45 @@ function chordAt(piece, bar, beat) {
   return cur;
 }
 
+function chordPcsAt(piece, bar, beat) {
+  const c = chordAt(piece, bar, beat);
+  if (!c) return new Set();
+  try { const { rootPc, intervals } = parseChord(c.symbol); return new Set(intervals.map((i) => (rootPc + i) % 12)); } catch { return new Set(); }
+}
+
 export function analyze(recording, piece) {
   const tempo = recording.tempo || piece.tempo;
   const beatMs = 60000 / tempo;
   const len = barLength(piece.timeSignature);
   const expected = flattenPiece(piece);
+  for (const x of expected) x.chordTone = chordPcsAt(piece, x.bar, x.beatInBar).has(x.pitch % 12);
   const played = recording.events.map((e, i) => ({ i, note: e.note, beat: e.onMs / beatMs, claimed: false }));
 
   const results = expected.map((x) => {
-    let best = null;
-    for (const p of played) {
-      if (p.claimed || p.note !== x.pitch) continue;
-      const d = Math.abs(p.beat - x.beat);
-      if (d <= 0.5 && (!best || d < Math.abs(best.beat - x.beat))) best = p;
-    }
-    let status;
-    let dev = null;
-    if (best) {
-      best.claimed = true;
-      dev = best.beat - x.beat;
-      const a = Math.abs(dev);
-      status = a <= 0.1 ? 'good' : a <= 0.25 ? 'ok' : 'off';
-    } else {
-      status = 'missed';
-    }
-    return { ...x, status, deviationBeats: dev };
+    return { ...x, status: 'missed', deviationBeats: null };
   });
+  // Pass 1 matches the exact key. Pass 2 lets chord tones match by note name, so ANY inversion,
+  // spacing or octave of the written chord counts as correct.
+  const claim = (r, p) => {
+    p.claimed = true;
+    r.deviationBeats = p.beat - r.beat;
+    const d = Math.abs(r.deviationBeats);
+    r.status = d <= 0.1 ? 'good' : d <= 0.25 ? 'ok' : 'off';
+    if (p.note !== r.pitch) r.playedNote = p.note;
+  };
+  for (const loose of [false, true]) {
+    for (const r of results) {
+      if (r.status !== 'missed' || (loose && !r.chordTone)) continue;
+      let best = null;
+      for (const p of played) {
+        if (p.claimed) continue;
+        if (loose ? p.note % 12 !== r.pitch % 12 : p.note !== r.pitch) continue;
+        const d = Math.abs(p.beat - r.beat);
+        if (d <= 0.5 && (!best || d < Math.abs(best.beat - r.beat))) best = p;
+      }
+      if (best) claim(r, best);
+    }
+  }
   // unmatched expected notes where something else was played at about the right time = wrong note
   for (const r of results) {
     if (r.status !== 'missed') continue;

@@ -63,10 +63,16 @@
         <label class="inline" title="While recording, keep lighting the notes you should play"><input id="pr-guide" type="checkbox" checked> Show me the notes</label>
         <button id="pr-listen" title="Hear the piece. Keys and notes light up as it plays.">▶ Listen</button>
         <button id="pr-record" class="rec" title="Count-in, then play along. You get feedback when you stop.">● Record</button>
+        <button id="pr-along" class="along" title="The music waits for you: play each chord (any inversion) to move on">🎯 Play along</button>
+        <label class="inline loop" title="Keep practising automatically until you have done it cleanly several times in a row. Record: a run is clean when the score reaches the pass mark. Play along: a run is clean with no wrong notes. Listen: repeats until you press Stop."><input id="pr-loop" type="checkbox" checked> 🔁 Loop until mastered:
+          <select id="pr-master" title="Clean runs in a row needed"><option>1</option><option>2</option><option selected>3</option><option>4</option><option>5</option></select> clean runs in a row · pass mark
+          <select id="pr-pass" title="Recording score that counts as a clean run"><option>70</option><option>80</option><option selected>90</option><option>95</option></select>%</label>
       </div>
       
       
       <div id="pr-status" class="status" aria-live="polite"></div>
+      <div id="pr-progress" class="progress" hidden><div></div></div>
+      <div id="pr-rec-info" aria-live="polite"></div>
       <div class="panel"><div id="pr-staff" class="staffbox"></div>
         <div class="legend" id="pr-legend" hidden>
           <span style="--c:#1f9d55">on time</span><span style="--c:#d4a600">slightly off</span><span style="--c:#e8590c">well off</span><span style="--c:#a21caf">wrong note</span><span style="--c:#dc2626">missed</span>
@@ -95,9 +101,19 @@
         <label>Target weak spots from <select id="gen-rec"><option value="">(none)</option></select></label>
         <button class="primary" type="submit">Generate</button>
       </form>
+      <div class="panel controls">
+        <label>Find real pieces that use a rhythm
+          <select id="rep-family"><option value="syncopation">Off-beat notes (syncopation)</option><option value="dotted">Dotted rhythms (dotted quarter + eighth)</option><option value="waltz">3/4 waltz and minuet feel</option><option value="steady">Steady quarter-note beginner pieces</option><option value="eighths">Eighth-note pairs</option><option value="sixteenths">Sixteenth notes</option></select></label>
+        <button id="rep-go">🎼 Find pieces</button>
+      </div>
       <div id="gen-result"></div>
     </section>
   </main>
+
+  <dialog id="rep-dialog">
+    <div id="rep-body"></div>
+    <div class="bar"><span></span><button id="rep-close" class="primary">Close</button></div>
+  </dialog>
 
   <dialog id="editor">
     <form method="dialog" id="editor-form">
