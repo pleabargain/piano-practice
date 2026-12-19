@@ -235,9 +235,6 @@ function clearLights() {
   piano.setGuide(new Map());
 }
 
-if (localStorage.getItem('howto-hidden')) $('howto').hidden = true;
-$('howto-hide').onclick = () => { $('howto').hidden = true; localStorage.setItem('howto-hidden', '1'); toast('Quick-start hidden. Click "? Help" at the top to show it again.'); };
-$('help-link').onclick = () => { localStorage.removeItem('howto-hidden'); $('howto').hidden = false; $('howto').open = true; };
 
 let listening = null;
 $('pr-listen').onclick = guard(async () => {
@@ -296,6 +293,9 @@ function renderMidi(r, err) {
   $('pr-device').innerHTML = '<option value="">All MIDI keyboards</option>' + connected.map((i) => `<option value="${esc(i.id)}">${esc(i.name)}</option>`).join('');
   $('pr-device').value = connected.some((i) => i.id === keep) ? keep : '';
   $('pr-connect').textContent = r.accessGranted ? 'Rescan MIDI' : 'Connect MIDI';
+  // corner button: always-visible summary of the MIDI state
+  $('midi-dot').style.background = colors[v.level];
+  $('midi-label').textContent = v.level === 'ok' ? connected[0].name : v.level === 'idle' ? 'Connect MIDI' : v.level === 'warn' ? 'No keyboard found' : 'MIDI problem';
 }
 
 async function connectMidi({ fresh = false, quiet = false, waitMs } = {}) {
@@ -313,6 +313,8 @@ function flashLive(text) {
   const el = $('pr-midi-live');
   el.textContent = text; el.classList.add('hit');
   clearTimeout(liveTimer); liveTimer = setTimeout(() => { el.classList.remove('hit'); }, 700);
+  const dot = $('midi-dot');
+  dot.classList.add('pulse'); setTimeout(() => dot.classList.remove('pulse'), 250);
 }
 input.onChange = (r) => renderMidi(r);
 input.onActivity = ({ device, kind, note }) => flashLive(kind === 'other' ? `${device}: MIDI signal received` : `${device}: ${kind === 'note-on' ? '▶' : '■'} ${noteName(note)}`);
@@ -457,6 +459,23 @@ function drawDraft() {
     location.hash = `#practice/${saved.id}`;
   });
 }
+
+// ---------- corner dropdowns (MIDI settings, help)
+const popovers = [['midi-btn', 'pop-midi'], ['help-btn', 'pop-help']];
+function closePopovers(except) {
+  for (const [b, p] of popovers) if (p !== except) { $(p).hidden = true; $(b).setAttribute('aria-expanded', 'false'); }
+}
+function togglePopover(btn, pop, force) {
+  const open = force ?? $(pop).hidden;
+  closePopovers(open ? pop : null);
+  $(pop).hidden = !open;
+  $(btn).setAttribute('aria-expanded', String(open));
+}
+for (const [b, p] of popovers) $(b).onclick = (e) => { e.stopPropagation(); togglePopover(b, p); };
+document.addEventListener('click', (e) => { if (!e.target.closest('.popover, .corner-btn')) closePopovers(); });
+document.addEventListener('keydown', (e) => { if (e.key === 'Escape') closePopovers(); });
+// show the quick-start once, on the very first visit to Practice
+if (!localStorage.getItem('help-seen') && location.hash.startsWith('#practice')) { localStorage.setItem('help-seen', '1'); togglePopover('help-btn', 'pop-help', true); }
 
 // ---------- start
 window.addEventListener('unhandledrejection', (e) => showError(e.reason));

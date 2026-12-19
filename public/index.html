@@ -14,9 +14,33 @@
       <a href="#practice" data-view="practice">Practice</a>
       <a href="#recordings" data-view="recordings">Recordings</a>
       <a href="#generate" data-view="generate">Generate</a>
-      <a href="#practice" id="help-link" title="Show the quick-start steps">? Help</a>
     </nav>
+    <div id="corner">
+      <button id="midi-btn" class="corner-btn" aria-haspopup="true" aria-expanded="false" aria-controls="pop-midi" title="MIDI keyboard settings"><span class="dot" id="midi-dot"></span><span id="midi-label">Connect MIDI</span> ⚙</button>
+      <button id="help-btn" class="corner-btn" aria-haspopup="true" aria-expanded="false" aria-controls="pop-help" title="How to use this page">? Help</button>
+    </div>
   </header>
+
+  <div id="pop-midi" class="popover" hidden role="dialog" aria-label="MIDI keyboard settings">
+    <h2>⚙ Settings: MIDI keyboard</h2>
+    <div class="row">
+      <button id="pr-connect" class="primary" title="Connect your MIDI keyboard">Connect MIDI</button>
+      <label>Keyboard <select id="pr-device"><option value="">All MIDI keyboards</option></select></label>
+    </div>
+    <div id="pr-midi-status" class="midi-status"></div>
+    <div id="pr-midi-live" class="midi-live">Waiting for notes… play a key to test.</div>
+    <details id="pr-midi-details"><summary>Troubleshooting &amp; detected devices</summary><div id="pr-midi-steps"></div></details>
+  </div>
+
+  <div id="pop-help" class="popover" hidden role="dialog" aria-label="How to use this page">
+    <h2>? Quick start</h2>
+    <ol>
+      <li><b>Connect</b> your keyboard with the <b>🎹 Connect MIDI</b> button in the top corner (or just use your computer keys).</li>
+      <li>Press <b>▶ Listen</b>. The piece plays and the <b>keys light up</b> on the piano below, with the matching notes on the sheet music. <span class="c-right">Blue = right hand</span>, <span class="c-left">purple = left hand</span>.</li>
+      <li>Press <b>● Record</b>, wait for the count-in, and play along. Your keys light up <span class="c-user">green</span>. When you stop you get a score and tips.</li>
+    </ol>
+    <p class="hint" id="pr-help"></p>
+  </div>
 
   <div id="errors" role="alert" aria-live="assertive"></div>
   <div id="toast" role="status" aria-live="polite"></div>
@@ -37,26 +61,11 @@
         <label title="Clicks you hear before recording starts, so you can get ready">Count-in (beats) <input id="pr-count" type="number" min="0" max="8" value="4"></label>
         <label class="inline" title="A steady click to keep time"><input id="pr-metro" type="checkbox" checked> Metronome</label>
         <label class="inline" title="While recording, keep lighting the notes you should play"><input id="pr-guide" type="checkbox" checked> Show me the notes</label>
-        <label title="Which keyboard to listen to">Keyboard <select id="pr-device"><option value="">All MIDI keyboards</option></select></label>
-        <button id="pr-connect" title="Connect your MIDI keyboard">Connect MIDI</button>
         <button id="pr-listen" title="Hear the piece. Keys and notes light up as it plays.">▶ Listen</button>
         <button id="pr-record" class="rec" title="Count-in, then play along. You get feedback when you stop.">● Record</button>
       </div>
-      <details class="panel howto" id="howto" open>
-        <summary>New here? Three easy steps</summary>
-        <ol>
-          <li><b>Connect</b> your keyboard (or just use your computer keys: A S D F G H J K).</li>
-          <li>Press <b>▶ Listen</b>. The piece plays and the <b>keys light up</b> on the piano below, with the matching notes on the sheet music. <span class="c-right">Blue = right hand</span>, <span class="c-left">purple = left hand</span>.</li>
-          <li>Press <b>● Record</b>, wait for the count-in, and play along. Your keys light up <span class="c-user">green</span>. When you stop you get a score and tips.</li>
-        </ol>
-        <button class="small" id="howto-hide">Got it, hide this</button>
-      </details>
-      <div class="panel midi" id="pr-midi">
-        <div id="pr-midi-status" class="midi-status"></div>
-        <div id="pr-midi-live" class="midi-live">Waiting for notes… play a key to test.</div>
-        <details id="pr-midi-details"><summary>Troubleshooting &amp; detected devices</summary><div id="pr-midi-steps"></div></details>
-      </div>
-      <p class="hint" id="pr-help"></p>
+      
+      
       <div id="pr-status" class="status" aria-live="polite"></div>
       <div class="panel"><div id="pr-staff" class="staffbox"></div>
         <div class="legend" id="pr-legend" hidden>
