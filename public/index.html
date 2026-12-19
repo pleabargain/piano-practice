@@ -14,6 +14,7 @@
       <a href="#practice" data-view="practice">Practice</a>
       <a href="#recordings" data-view="recordings">Recordings</a>
       <a href="#generate" data-view="generate">Generate</a>
+      <a href="#practice" id="help-link" title="Show the quick-start steps">? Help</a>
     </nav>
   </header>
 
@@ -31,28 +32,42 @@
 
     <section id="view-practice" hidden>
       <div class="panel controls">
-        <label>Piece <select id="pr-piece"></select></label>
-        <label>Tempo <input id="pr-tempo" type="number" min="20" max="300" value="80"> BPM</label>
-        <label>Count-in <input id="pr-count" type="number" min="0" max="8" value="4"> beats</label>
-        <label class="inline"><input id="pr-metro" type="checkbox" checked> Metronome</label>
-        <label>Input <select id="pr-device"><option value="">All MIDI keyboards</option></select></label>
-        <button id="pr-connect">Connect MIDI</button>
-        <button id="pr-listen">▶ Listen</button>
-        <button id="pr-record" class="rec">● Record</button>
+        <label title="Choose what to practice">Piece <select id="pr-piece"></select></label>
+        <label title="How fast the music goes: beats per minute. Start slow!">Tempo (BPM) <input id="pr-tempo" type="number" min="20" max="300" value="80"></label>
+        <label title="Clicks you hear before recording starts, so you can get ready">Count-in (beats) <input id="pr-count" type="number" min="0" max="8" value="4"></label>
+        <label class="inline" title="A steady click to keep time"><input id="pr-metro" type="checkbox" checked> Metronome</label>
+        <label class="inline" title="While recording, keep lighting the notes you should play"><input id="pr-guide" type="checkbox" checked> Show me the notes</label>
+        <label title="Which keyboard to listen to">Keyboard <select id="pr-device"><option value="">All MIDI keyboards</option></select></label>
+        <button id="pr-connect" title="Connect your MIDI keyboard">Connect MIDI</button>
+        <button id="pr-listen" title="Hear the piece. Keys and notes light up as it plays.">▶ Listen</button>
+        <button id="pr-record" class="rec" title="Count-in, then play along. You get feedback when you stop.">● Record</button>
       </div>
+      <details class="panel howto" id="howto" open>
+        <summary>New here? Three easy steps</summary>
+        <ol>
+          <li><b>Connect</b> your keyboard (or just use your computer keys: A S D F G H J K).</li>
+          <li>Press <b>▶ Listen</b>. The piece plays and the <b>keys light up</b> on the piano below, with the matching notes on the sheet music. <span class="c-right">Blue = right hand</span>, <span class="c-left">purple = left hand</span>.</li>
+          <li>Press <b>● Record</b>, wait for the count-in, and play along. Your keys light up <span class="c-user">green</span>. When you stop you get a score and tips.</li>
+        </ol>
+        <button class="small" id="howto-hide">Got it, hide this</button>
+      </details>
       <div class="panel midi" id="pr-midi">
         <div id="pr-midi-status" class="midi-status"></div>
         <div id="pr-midi-live" class="midi-live">Waiting for notes… play a key to test.</div>
         <details id="pr-midi-details"><summary>Troubleshooting &amp; detected devices</summary><div id="pr-midi-steps"></div></details>
       </div>
       <p class="hint" id="pr-help"></p>
-      <div id="pr-status" class="status"></div>
+      <div id="pr-status" class="status" aria-live="polite"></div>
       <div class="panel"><div id="pr-staff" class="staffbox"></div>
         <div class="legend" id="pr-legend" hidden>
           <span style="--c:#1f9d55">on time</span><span style="--c:#d4a600">slightly off</span><span style="--c:#e8590c">well off</span><span style="--c:#a21caf">wrong note</span><span style="--c:#dc2626">missed</span>
         </div>
       </div>
       <div id="pr-feedback"></div>
+      <div id="keyboard-dock">
+        <div class="dock-legend"><span class="c-right">Right hand</span><span class="c-left">Left hand</span><span class="c-user">You</span><span class="dock-note">88 keys · the dot marks Middle C · click a key to hear it</span></div>
+        <div id="piano"></div>
+      </div>
     </section>
 
     <section id="view-recordings" hidden>

@@ -55,7 +55,7 @@ export function renderStaff(container, piece, opts = {}) {
     const y0 = s * SYS_H;
     const topT = y0 + 56; // top line of treble staff
     const topB = topT + 4 * GAP + 74; // top line of bass staff
-    const headerW = 52 + nAcc * 11 + (s === 0 ? 30 : 0);
+    const headerW = 66 + nAcc * 11 + (s === 0 ? 34 : 0);
     const firstBar = s * perSystem;
     const count = Math.min(perSystem, bars - firstBar);
     const barW = (W - headerW - 16) / perSystem;
@@ -72,7 +72,7 @@ export function renderStaff(container, piece, opts = {}) {
     out.push(`<text x="16" y="${topB + 1.45 * GAP + 4}" class="clef" font-size="${3.9 * GAP}">\u{1D122}</text>`);
 
     // key signature
-    const ksX = 46;
+    const ksX = 60;
     const n = KEY_ACC[piece.key] ?? 0;
     const order = n > 0 ? SHARP_ORDER.slice(0, n) : FLAT_ORDER.slice(0, -n);
     order.forEach((l, i) => {
@@ -81,7 +81,7 @@ export function renderStaff(container, piece, opts = {}) {
       out.push(`<text x="${ksX + i * 11}" y="${yOf('bass', st - 14) + 5}" class="acc">${n > 0 ? '\u266F' : '\u266D'}</text>`);
     });
     if (s === 0) {
-      const tx = ksX + nAcc * 11 + 4;
+      const tx = ksX + nAcc * 11 + 16;
       out.push(`<text x="${tx}" y="${topT + 2 * GAP - 1}" class="ts">${piece.timeSignature[0]}</text><text x="${tx}" y="${topT + 4 * GAP - 1}" class="ts">${piece.timeSignature[1]}</text>`);
       out.push(`<text x="${tx}" y="${topB + 2 * GAP - 1}" class="ts">${piece.timeSignature[0]}</text><text x="${tx}" y="${topB + 4 * GAP - 1}" class="ts">${piece.timeSignature[1]}</text>`);
     }
@@ -94,7 +94,7 @@ export function renderStaff(container, piece, opts = {}) {
       out.push(`<line x1="${num(bx + barW)}" x2="${num(bx + barW)}" y1="${topT}" y2="${topB + 4 * GAP}" class="bl"/>`);
       if (isLast) out.push(`<line x1="${num(bx + barW - 4)}" x2="${num(bx + barW - 4)}" y1="${topT}" y2="${topB + 4 * GAP}" class="bl"/><rect x="${num(bx + barW - 3)}" y="${topT}" width="3" height="${topB + 4 * GAP - topT}" fill="#222"/>`);
       if (c === 0 || true) out.push(`<text x="${num(bx + 3)}" y="${topT - 10}" class="barno">${bi + 1}</text>`);
-      for (const ch of piece.chords.filter((k) => k.bar === bi + 1)) out.push(`<text x="${num(px(ch.beat) - 6)}" y="${topT - 24}" class="chord">${esc(ch.symbol)}</text>`);
+      for (const ch of piece.chords.filter((k) => k.bar === bi + 1)) out.push(`<text x="${num(px(ch.beat) - 6)}" y="${topT - 24}" class="chord" data-chord="${bi + 1}:${ch.beat}">${esc(ch.symbol)}</text>`);
       for (const hand of ['treble', 'bass']) drawHand(out, hand, piece.measures[bi][hand], bi + 1, px, yOf, piece.key, keyAcc, status);
     }
   }
@@ -102,6 +102,7 @@ export function renderStaff(container, piece, opts = {}) {
   const H = systems * SYS_H;
   container.innerHTML = `<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 ${W} ${H}" width="${W}" height="${H}" class="staff" role="img" aria-label="Sheet music: ${esc(piece.title)}">${out.join('')}<line id="playhead" x1="0" x2="0" y1="0" y2="0" class="playhead" visibility="hidden"/></svg>`;
   const ph = container.querySelector('#playhead');
+  let lastSig = null;
   return {
     setPlayhead(barIdx, beat) {
       const bi = Math.min(Math.max(0, barIdx), bars - 1);
@@ -112,6 +113,14 @@ export function renderStaff(container, piece, opts = {}) {
       ph.setAttribute('visibility', 'visible');
     },
     clearPlayhead() { ph.setAttribute('visibility', 'hidden'); },
+    // ids: Set of "bar:hand:index" currently sounding; chord: "bar:beat" currently in effect
+    setActive(ids, chord) {
+      const sig = [...ids].sort().join('|') + '#' + (chord || '');
+      if (sig === lastSig) return;
+      lastSig = sig;
+      container.querySelectorAll('.nh').forEach((el) => el.classList.toggle('lit', ids.has(el.dataset.id)));
+      container.querySelectorAll('.chord').forEach((el) => el.classList.toggle('lit', el.dataset.chord === chord));
+    },
   };
 }
 
@@ -189,7 +198,7 @@ function drawHand(out, hand, events, bar, px, yOf, key, keyAcc, status) {
       const y = yOf(hand, n.step);
       const st = status[statusKey(bar, hand, inf.index, n.p)];
       const color = st ? STATUS_COLORS[st] : '#1f2937';
-      out.push(`<ellipse cx="${num(hx)}" cy="${y}" rx="${HW + 0.5}" ry="${HW - 1.2}" transform="rotate(-20 ${num(hx)} ${y})" fill="${filled ? color : '#fff'}" stroke="${color}" stroke-width="${filled ? 1 : 2}"><title>${esc(n.letter + n.acc)}${n.step ? '' : ''} (MIDI ${n.p})${st ? ' - ' + st : ''}</title></ellipse>`);
+      out.push(`<ellipse class="nh ${hand}" data-id="${bar}:${hand}:${inf.index}" cx="${num(hx)}" cy="${y}" rx="${HW + 0.5}" ry="${HW - 1.2}" transform="rotate(-20 ${num(hx)} ${y})" fill="${filled ? color : '#fff'}" stroke="${color}" stroke-width="${filled ? 1 : 2}"><title>${esc(n.letter + n.acc)}${n.step ? '' : ''} (MIDI ${n.p})${st ? ' - ' + st : ''}</title></ellipse>`);
       const want = keyAcc[n.letter] || '';
       if (n.acc !== want) {
         const glyph = n.acc === '#' ? '\u266F' : n.acc === 'b' ? '\u266D' : '\u266E';

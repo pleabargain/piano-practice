@@ -14,7 +14,7 @@ Four starter pieces are created on first run (data lives in `data/`, git-ignored
 
 ## Use
 1. **Library**: browse, search, duplicate, delete, or create/edit pieces as JSON.
-2. **Practice**: pick a piece, press **Connect MIDI** (allow the browser prompt), then **Record**. A count-in and metronome run; play along. No MIDI keyboard? Use the computer keys (A S D F G H J K = C…C). The take is saved and analyzed automatically: notes turn green, yellow, orange, purple (wrong) or red (missed), with tips and per-bar and per-rhythm scores. **Listen** plays the piece.
+2. **Practice**: a full 88-key piano is docked at the bottom. **Listen** plays the piece and lights the keys (blue right hand, purple left hand) and the matching notes and chord on the sheet music; your own keys light green, and clicking a key plays it. Pick a piece, press **Connect MIDI** (allow the browser prompt), then **Record**. A count-in and metronome run; play along. No MIDI keyboard? Use the computer keys (A S D F G H J K = C…C). The take is saved and analyzed automatically: notes turn green, yellow, orange, purple (wrong) or red (missed), with tips and per-bar and per-rhythm scores. **Listen** plays the piece.
 3. **Recordings**: re-analyze, rename, delete, **Notate** a take into sheet music, or generate from it.
 4. **Generate**: choose progression, key, time signature, tempo, level (1–4), and optionally a recording whose weak spots to target. Preview, listen, save.
 

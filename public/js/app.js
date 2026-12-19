@@ -1,6 +1,7 @@
 import { api, ApiClientError } from './api.js';
 import { renderStaff, statusKey } from './staff.js';
-import { NoteInput, Recorder, MidiError, KEYBOARD_HELP, playPiece } from './midi.js';
+import { NoteInput, Recorder, MidiError, KEYBOARD_HELP, playPiece, audioCtx, tone } from './midi.js';
+import { createKeyboard, noteName as keyName } from './keyboard.js';
 
 const $ = (id) => document.getElementById(id);
 const esc = (s) => String(s ?? '').replace(/[&<>"]/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;' })[c]);
@@ -184,14 +185,72 @@ function showAnalysis(a) {
   $('fb-gen').onclick = () => { location.hash = `#generate/${a.recordingId}`; };
 }
 
+// ---------- keyboard + lighting
+const piano = createKeyboard($('piano'), {
+  onKeyClick: (m, down) => {
+    if (down) { held.add(m); piano.userOn(m); beep(m); } else { held.forEach((k) => piano.userOff(k)); held.clear(); }
+  },
+});
+const held = new Set();
+function beep(m) { try { const c = audioCtx(); tone(c, c.currentTime, m, 0.6, 0.16); } catch { /* no audio available */ } }
+input.onNote((e) => {
+  if (e.type === 'on') { piano.userOn(e.note); if (input.keysDown.has(e.note)) beep(e.note); } else piano.userOff(e.note);
+});
+
+function schedule(piece) {
+  const len = barLen(piece);
+  const evs = [];
+  piece.measures.forEach((m, bi) => {
+    for (const hand of ['treble', 'bass']) m[hand].forEach((e, index) => {
+      if (e.pitches.length) evs.push({ id: `${bi + 1}:${hand}:${index}`, hand, start: bi * len + e.beat, end: bi * len + e.beat + e.duration, pitches: e.pitches });
+    });
+  });
+  return evs;
+}
+function chordAt(piece, b) {
+  const len = barLen(piece);
+  let cur = null;
+  for (const c of piece.chords) if ((c.bar - 1) * len + c.beat <= b + 1e-6) cur = c;
+  return cur;
+}
+// Light the notes that should sound at beat b, on the sheet music and on the piano.
+function lightAt(piece, evs, b, announce) {
+  const ids = new Set();
+  const pitches = new Map();
+  const words = { treble: new Set(), bass: new Set() };
+  for (const e of evs) {
+    if (b >= e.start - 1e-6 && b < e.end - 1e-6) { ids.add(e.id); for (const p of e.pitches) { pitches.set(p, e.hand); words[e.hand].add(p); } }
+  }
+  const chord = chordAt(piece, b);
+  state.practice.staff.setActive(ids, chord ? `${chord.bar}:${chord.beat}` : null);
+  piano.setGuide(pitches);
+  if (announce) {
+    const names = (set) => [...set].sort((x, y) => x - y).map(keyName).join(' ');
+    const bar = Math.floor(b / barLen(piece)) + 1;
+    $('pr-status').textContent = `Bar ${bar}${chord ? ` · chord ${chord.symbol}` : ''}${words.treble.size ? ` · right hand: ${names(words.treble)}` : ''}${words.bass.size ? ` · left hand: ${names(words.bass)}` : ''}`;
+  }
+}
+function clearLights() {
+  if (state.practice.staff) state.practice.staff.setActive(new Set(), null);
+  piano.setGuide(new Map());
+}
+
+if (localStorage.getItem('howto-hidden')) $('howto').hidden = true;
+$('howto-hide').onclick = () => { $('howto').hidden = true; localStorage.setItem('howto-hidden', '1'); toast('Quick-start hidden. Click "? Help" at the top to show it again.'); };
+$('help-link').onclick = () => { localStorage.removeItem('howto-hidden'); $('howto').hidden = false; $('howto').open = true; };
+
 let listening = null;
 $('pr-listen').onclick = guard(async () => {
   if (listening) { listening(); return; }
+  if (recorder.active) throw new ApiClientError('A recording is in progress.', { hint: 'Press Stop first, then Listen.' });
   const piece = { ...state.practice.piece, tempo: Number($('pr-tempo').value) };
+  if (!(piece.tempo >= 20 && piece.tempo <= 300)) throw new ApiClientError('Tempo must be between 20 and 300 BPM.', { hint: 'Change the Tempo box.' });
+  const evs = schedule(piece);
+  const len = barLen(piece);
   $('pr-listen').textContent = '■ Stop';
   listening = playPiece(piece, {
-    onBeat: (b) => state.practice.staff.setPlayhead(Math.floor(b / barLen(piece)), b % barLen(piece)),
-    onDone: () => { listening = null; $('pr-listen').textContent = '▶ Listen'; state.practice.staff.clearPlayhead(); },
+    onBeat: (b) => { state.practice.staff.setPlayhead(Math.floor(b / len), b % len); lightAt(piece, evs, b, true); },
+    onDone: () => { listening = null; $('pr-listen').textContent = '▶ Listen'; state.practice.staff.clearPlayhead(); clearLights(); $('pr-status').textContent = ''; },
   });
 });
 
@@ -268,6 +327,7 @@ NoteInput.permission().then((p) => { if (p === 'granted') connectMidi({ quiet: t
 $('pr-record').onclick = guard(async () => {
   const btn = $('pr-record');
   if (recorder.active) { recorder.stop(); return; }
+  if (listening) listening();
   const piece = state.practice.piece;
   if (!piece) throw new ApiClientError('Choose a piece before recording.', { hint: 'Pick one from the Piece menu.' });
   const tempo = Number($('pr-tempo').value);
@@ -275,17 +335,22 @@ $('pr-record').onclick = guard(async () => {
   if (!(tempo >= 20 && tempo <= 300)) throw new ApiClientError('Tempo must be between 20 and 300 BPM.', { hint: 'Change the Tempo box.' });
   if (!Number.isInteger(countIn) || countIn < 0 || countIn > 8) throw new ApiClientError('Count-in must be a whole number from 0 to 8 beats.', { hint: 'Change the Count-in box.' });
   const len = barLen(piece);
+  const recEvs = schedule(piece);
   state.practice.analysis = null; $('pr-feedback').innerHTML = ''; drawPractice();
   btn.textContent = '■ Stop'; btn.classList.add('on');
   recorder.start({
     tempo, beatsPerBar: piece.timeSignature[0], countInBeats: countIn, totalBeats: piece.measures.length * len, metronome: $('pr-metro').checked,
     onBeat: (b, counting) => {
       $('pr-status').textContent = counting ? `Count-in… ${Math.ceil(-b)}` : `Recording: bar ${Math.min(piece.measures.length, Math.floor(b / len) + 1)}`;
-      if (!counting) state.practice.staff.setPlayhead(Math.floor(b / len), b % len);
+      if (!counting) {
+        state.practice.staff.setPlayhead(Math.floor(b / len), b % len);
+        if ($('pr-guide').checked) lightAt(piece, recEvs, b, false);
+      } else clearLights();
     },
     onStop: guard(async ({ events, startedAt }) => {
       btn.textContent = '● Record'; btn.classList.remove('on');
       state.practice.staff.clearPlayhead();
+      clearLights();
       if (!events.length) {
         $('pr-status').textContent = '';
         throw new MidiError('No notes were captured.', 'Check that your MIDI keyboard is connected (press Connect MIDI) or play with the computer keys A S D F G H J K, and that you started playing after the count-in.');

@@ -76,3 +76,31 @@ dialog textarea { width:100%; font:13px/1.4 ui-monospace,Consolas,monospace; }
 #pr-midi details { margin:6px 0 0 22px; font-size:14px; }
 #pr-midi summary { cursor:pointer; color:var(--accent); }
 #pr-midi ol { padding-left:20px; } #pr-midi li { margin:4px 0; } .bad { color:var(--danger); }
+
+[hidden] { display:none !important; }
+main { padding-bottom:210px; }
+.c-right { color:#2563eb; font-weight:600; } .c-left { color:#7c3aed; font-weight:600; } .c-user { color:#16a34a; font-weight:600; }
+.howto summary { cursor:pointer; font-weight:600; } .howto ol { margin:8px 0 10px; padding-left:22px; } .howto li { margin:5px 0; }
+.status { font-size:22px; }
+#keyboard-dock { position:fixed; left:0; right:0; bottom:0; z-index:8; background:#1f2937; padding:6px 10px 8px; box-shadow:0 -4px 14px rgba(0,0,0,.25); }
+.dock-legend { display:flex; gap:16px; align-items:center; font-size:13px; color:#e5e7eb; padding:0 2px 5px; flex-wrap:wrap; }
+.dock-legend .c-right { color:#93c5fd; } .dock-legend .c-left { color:#c4b5fd; } .dock-legend .c-user { color:#86efac; }
+.dock-note { margin-left:auto; color:#9ca3af; }
+.piano { position:relative; height:clamp(96px, 11vw, 150px); user-select:none; touch-action:none; }
+.key { position:absolute; top:0; box-sizing:border-box; transition:background .06s; cursor:pointer; }
+.key.white { height:100%; background:linear-gradient(#fff,#f3f3f3); border:1px solid #6b7280; border-radius:0 0 4px 4px; }
+.key.black { height:62%; background:linear-gradient(#374151,#000); border-radius:0 0 3px 3px; z-index:2; border:1px solid #000; }
+.key .lbl { position:absolute; bottom:3px; left:0; right:0; text-align:center; font:600 clamp(8px,.72vw,12px) system-ui,sans-serif; color:#6b7280; pointer-events:none; }
+.key .lbl.mid::before { content:""; display:block; width:6px; height:6px; border-radius:50%; background:#dc2626; margin:0 auto 2px; }
+.key.on-treble { background:#3b82f6; box-shadow:0 0 12px #3b82f6; } .key.on-bass { background:#8b5cf6; box-shadow:0 0 12px #8b5cf6; }
+.key.on-user { background:#22c55e !important; box-shadow:0 0 12px #22c55e; }
+.key.white[data-lit] .lbl { color:#fff; font-size:clamp(9px,.9vw,14px); }
+.key.white[data-lit] .lbl::after { content:""; }
+.key.black[data-lit]::after { content:attr(data-lit); position:absolute; bottom:3px; left:50%; transform:translateX(-50%); color:#fff; font:600 clamp(7px,.65vw,11px) system-ui,sans-serif; }
+.key.on-treble .lbl, .key.on-bass .lbl, .key.on-user .lbl { color:#fff; }
+.nh.lit { stroke-width:3; filter:drop-shadow(0 0 4px currentColor); }
+.nh.treble.lit { fill:#2563eb !important; stroke:#2563eb !important; color:#2563eb; }
+.nh.bass.lit { fill:#7c3aed !important; stroke:#7c3aed !important; color:#7c3aed; }
+.chord.lit { fill:#fff; stroke:#2f5d8a; stroke-width:6; paint-order:stroke; font-size:17px; }
+@media (max-width:700px) { .dock-note { display:none; } }
+#toast { bottom:190px; }
