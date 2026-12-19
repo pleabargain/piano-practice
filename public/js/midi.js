@@ -40,41 +40,102 @@ export function tone(ctx, when, midi, dur, vol = 0.12) {
 }
 
 export class NoteInput {
-  constructor() { this.listeners = new Set(); this.access = null; this.inputs = []; this.selected = null; this.keysDown = new Set(); this._bindKeyboard(); }
+  constructor() {
+    this.listeners = new Set();
+    this.access = null;
+    this.selected = null; // port id, or null = every device
+    this.keysDown = new Set();
+    this.openErrors = new Map(); // port id -> why opening failed
+    this.onChange = null; // (report) => void, whenever devices/permission change
+    this.onActivity = null; // ({device, kind}) => void, for any incoming MIDI message
+    this._bindKeyboard();
+  }
 
   onNote(fn) { this.listeners.add(fn); return () => this.listeners.delete(fn); }
   _emit(type, note, velocity, time) { for (const fn of this.listeners) fn({ type, note, velocity, time }); }
 
-  async connect() {
-    if (!navigator.requestMIDIAccess) {
-      throw new MidiError('This browser does not support Web MIDI, so a MIDI keyboard cannot be used.', 'Use Chrome or Edge (Firefox needs its MIDI permission add-on; Safari does not support it). You can still record with the computer-keyboard fallback.');
-    }
-    try {
-      this.access = await navigator.requestMIDIAccess();
-    } catch (e) {
-      const denied = e && (e.name === 'SecurityError' || e.name === 'NotAllowedError');
-      throw new MidiError(denied ? 'MIDI access was blocked for this page.' : `Could not start MIDI (${e && e.message ? e.message : e}).`,
-        denied ? 'Click the lock icon in the address bar, allow "MIDI devices", then reload. MIDI also needs http://localhost or https.' : 'Unplug and re-plug the keyboard, close other apps using it (DAWs), and reload.');
-    }
-    this.access.onstatechange = () => this._refresh();
-    this._refresh();
-    if (!this.inputs.length) {
-      throw new MidiError('No MIDI keyboard was found.', 'Connect and power on your keyboard (USB), then press "Rescan". Until then you can use the computer-keyboard fallback.');
-    }
+  static get supported() { return typeof navigator !== 'undefined' && typeof navigator.requestMIDIAccess === 'function'; }
+
+  // 'granted' | 'prompt' | 'denied' | 'unknown'
+  static async permission() {
+    try { return (await navigator.permissions.query({ name: 'midi' })).state; } catch { return 'unknown'; }
   }
 
-  _refresh() {
-    this.inputs = [...this.access.inputs.values()];
-    for (const i of this.inputs) {
-      i.onmidimessage = (m) => {
-        if (this.selected && this.selected !== i.id) return;
-        const [status, note, vel] = m.data;
-        const cmd = status & 0xf0;
-        if (cmd === 0x90 && vel > 0) this._emit('on', note, vel, m.timeStamp);
-        else if (cmd === 0x80 || (cmd === 0x90 && vel === 0)) this._emit('off', note, 0, m.timeStamp);
-      };
+  // Snapshot of everything the browser knows, for the diagnostics panel.
+  report() {
+    const list = (map) => (map ? [...map.values()].map((p) => ({ id: p.id, name: p.name || '(unnamed device)', manufacturer: p.manufacturer || '', state: p.state, connection: p.connection, error: this.openErrors.get(p.id) || null })) : []);
+    return {
+      supported: NoteInput.supported,
+      secure: window.isSecureContext,
+      accessGranted: !!this.access,
+      inputs: list(this.access && this.access.inputs),
+      outputs: list(this.access && this.access.outputs),
+    };
+  }
+
+  /**
+   * Ask the browser for MIDI access and open every input.
+   * Never throws just because no keyboard is present: it returns report() so the UI can explain.
+   * It throws MidiError only for problems that make MIDI impossible (unsupported, insecure page, blocked).
+   * { fresh: true } drops the old session first, which forces Chrome to re-scan USB devices.
+   */
+  async connect({ waitMs = 2500, fresh = false } = {}) {
+    if (!NoteInput.supported) {
+      throw new MidiError('This browser does not support Web MIDI, so a MIDI keyboard cannot be used.', 'Use Chrome or Edge (Safari has no Web MIDI; Firefox needs a MIDI permission prompt). The computer-keyboard fallback still works.');
     }
-    this.onDevices && this.onDevices(this.inputs);
+    if (!window.isSecureContext) {
+      throw new MidiError(`Browsers only allow MIDI on https or localhost, but this page is on ${location.origin}.`, 'Open the app at http://localhost:3000 (not the computer\'s network address).');
+    }
+    if (fresh && this.access) {
+      for (const i of this.access.inputs.values()) { i.onmidimessage = null; try { await i.close(); } catch { /* already closed */ } }
+      this.access.onstatechange = null;
+      this.access = null;
+      this.openErrors.clear();
+    }
+    if (!this.access) {
+      try {
+        this.access = await navigator.requestMIDIAccess({ sysex: false });
+      } catch (e) {
+        const denied = e && (e.name === 'SecurityError' || e.name === 'NotAllowedError');
+        throw new MidiError(denied ? 'MIDI access is blocked for this page.' : `The browser could not start MIDI (${(e && (e.message || e.name)) || e}).`,
+          denied ? 'Click the lock/tune icon left of the address bar, set "MIDI devices" to Allow, then press Rescan (or reload). Also check chrome://settings/content/midiDevices.' : 'Close other programs that use the keyboard (DAWs, manufacturer software, other browser tabs), re-plug it, then press Rescan.');
+      }
+      this.access.onstatechange = () => { this._refresh(); };
+    }
+    await this._refresh();
+    // Chrome fills the port list asynchronously, and USB devices can take a moment: wait for them.
+    const deadline = performance.now() + waitMs;
+    while (!this._connectedInputs().length && performance.now() < deadline) {
+      await new Promise((r) => setTimeout(r, 150));
+      await this._refresh();
+    }
+    return this.report();
+  }
+
+  _connectedInputs() { return this.access ? [...this.access.inputs.values()].filter((i) => i.state === 'connected') : []; }
+
+  async _refresh() {
+    if (!this.access) return;
+    for (const input of this.access.inputs.values()) {
+      input.onmidimessage = (m) => this._onMessage(input, m);
+      if (input.state === 'connected' && input.connection !== 'open') {
+        // open() reports why a device cannot be used, e.g. another app already holds it.
+        try { await input.open(); this.openErrors.delete(input.id); } catch (e) { this.openErrors.set(input.id, (e && (e.message || e.name)) || 'the browser refused to open it'); }
+      }
+    }
+    if (this.selected && !this.access.inputs.has(this.selected)) this.selected = null;
+    this.onChange && this.onChange(this.report());
+  }
+
+  _onMessage(input, m) {
+    const [status, note = 0, vel = 0] = m.data;
+    if (status === 0xf8 || status === 0xfe) return; // clock / active sensing: not playing
+    const cmd = status & 0xf0;
+    const kind = cmd === 0x90 && vel > 0 ? 'note-on' : cmd === 0x80 || cmd === 0x90 ? 'note-off' : 'other';
+    this.onActivity && this.onActivity({ device: input.name, kind, note });
+    if (this.selected && this.selected !== input.id) return;
+    if (kind === 'note-on') this._emit('on', note, vel, m.timeStamp);
+    else if (kind === 'note-off') this._emit('off', note, 0, m.timeStamp);
   }
 
   _bindKeyboard() {

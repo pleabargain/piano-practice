@@ -35,10 +35,15 @@
         <label>Tempo <input id="pr-tempo" type="number" min="20" max="300" value="80"> BPM</label>
         <label>Count-in <input id="pr-count" type="number" min="0" max="8" value="4"> beats</label>
         <label class="inline"><input id="pr-metro" type="checkbox" checked> Metronome</label>
-        <label>MIDI <select id="pr-device"><option value="">Computer keyboard only</option></select></label>
+        <label>Input <select id="pr-device"><option value="">All MIDI keyboards</option></select></label>
         <button id="pr-connect">Connect MIDI</button>
         <button id="pr-listen">▶ Listen</button>
         <button id="pr-record" class="rec">● Record</button>
+      </div>
+      <div class="panel midi" id="pr-midi">
+        <div id="pr-midi-status" class="midi-status"></div>
+        <div id="pr-midi-live" class="midi-live">Waiting for notes… play a key to test.</div>
+        <details id="pr-midi-details"><summary>Troubleshooting &amp; detected devices</summary><div id="pr-midi-steps"></div></details>
       </div>
       <p class="hint" id="pr-help"></p>
       <div id="pr-status" class="status"></div>

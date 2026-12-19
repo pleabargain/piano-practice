@@ -68,3 +68,11 @@ dialog { width:min(820px,94vw); border:1px solid var(--line); border-radius:12px
 dialog textarea { width:100%; font:13px/1.4 ui-monospace,Consolas,monospace; }
 #editor-errors .error { margin:0 0 8px; }
 .empty { color:var(--muted); padding:30px; text-align:center; }
+
+.midi-status { display:flex; gap:10px; align-items:flex-start; }
+.midi-status .dot { width:12px; height:12px; border-radius:50%; margin-top:4px; flex:none; }
+.midi-live { margin:8px 0 4px 22px; font:600 14px ui-monospace,Consolas,monospace; color:var(--muted); padding:4px 10px; border-radius:6px; background:#f3f1ea; transition:background .15s,color .15s; }
+.midi-live.hit { background:#dcfce7; color:#14532d; }
+#pr-midi details { margin:6px 0 0 22px; font-size:14px; }
+#pr-midi summary { cursor:pointer; color:var(--accent); }
+#pr-midi ol { padding-left:20px; } #pr-midi li { margin:4px 0; } .bad { color:var(--danger); }

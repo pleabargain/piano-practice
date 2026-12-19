@@ -195,13 +195,75 @@ $('pr-listen').onclick = guard(async () => {
   });
 });
 
-$('pr-connect').onclick = guard(async () => {
-  input.onDevices = (inputs) => {
-    $('pr-device').innerHTML = '<option value="">All MIDI devices</option>' + inputs.map((i) => `<option value="${esc(i.id)}">${esc(i.name)}</option>`).join('') + '<option value="" disabled>(computer keyboard always works)</option>';
-  };
-  try { await input.connect(); toast(`MIDI ready: ${input.inputs.map((i) => i.name).join(', ')}`); $('pr-connect').textContent = 'Rescan MIDI'; } catch (e) { if (e instanceof MidiError) showError(e); else throw e; }
-});
+// ---------- MIDI connection panel
+const NOTE_NAMES = ['C', 'C#', 'D', 'D#', 'E', 'F', 'F#', 'G', 'G#', 'A', 'A#', 'B'];
+const noteName = (n) => `${NOTE_NAMES[n % 12]}${Math.floor(n / 12) - 1}`;
+const MIDI_CHECKLIST = [
+  'Make sure the keyboard is powered on and plugged in with a USB <em>data</em> cable (some cables only charge). Try another USB port, without a hub.',
+  'Close anything else that may be using the keyboard: a DAW (Ableton, FL Studio, GarageBand…), the maker\'s editor software, other browser tabs or windows with this app or another MIDI site. Many drivers allow only one program at a time.',
+  'Unplug the keyboard, wait 5 seconds, plug it in, then press <b>Rescan MIDI</b>.',
+  'Check that the computer itself sees it: on Windows open Settings → Bluetooth &amp; devices → Devices (or Device Manager → Sound, video and game controllers); on Mac open Audio MIDI Setup → MIDI Studio.',
+  'In Chrome/Edge, make sure MIDI is not blocked for this site: click the icon left of the address bar → Site settings → MIDI devices → Allow, or visit <code>chrome://settings/content/midiDevices</code>. Then reload.',
+  'Use Chrome or Edge (Firefox needs an extra permission, Safari has no Web MIDI), open the app at <code>http://localhost:3000</code>.',
+  'Keyboards that connect with a 5-pin DIN cable need a USB MIDI interface; Bluetooth keyboards must first be paired through the operating system or a Bluetooth-MIDI app.',
+];
+
+function midiVerdict(r, err) {
+  if (err) return { level: 'bad', headline: err.message, extra: err.hint };
+  if (!r.supported) return { level: 'bad', headline: 'This browser has no Web MIDI support.', extra: 'Use Chrome or Edge. The computer keyboard (A S D F G H J K) still works for recording.' };
+  if (!r.secure) return { level: 'bad', headline: 'MIDI needs https or http://localhost.', extra: 'Open http://localhost:3000.' };
+  if (!r.accessGranted) return { level: 'idle', headline: 'MIDI is not connected yet. Press Connect MIDI (your browser will ask for permission), or play with the computer keyboard.' };
+  const live = r.inputs.filter((i) => i.state === 'connected');
+  const failed = live.filter((i) => i.error);
+  const usable = live.filter((i) => !i.error);
+  if (usable.length) return { level: 'ok', headline: `Ready: ${usable.map((i) => i.name).join(', ')}. Press a key on the keyboard and it should show up below.` };
+  if (failed.length) return { level: 'bad', headline: `Found ${failed.map((i) => `"${i.name}"`).join(', ')} but the browser could not open it (${failed[0].error}).`, extra: 'Another program is almost certainly using it. Close DAWs, editors and other browser tabs that use MIDI, then press Rescan MIDI.' };
+  if (r.inputs.length) return { level: 'warn', headline: `${r.inputs.map((i) => `"${i.name}"`).join(', ')} is known to the browser but currently disconnected.`, extra: 'Re-plug it and press Rescan MIDI.' };
+  const outs = r.outputs.length ? ` The browser does see ${r.outputs.length} MIDI output(s) (${r.outputs.map((o) => o.name).join(', ')}) but no input, so it cannot receive notes from it; that usually means a software synth or the wrong port, not your keyboard.` : '';
+  return { level: 'warn', headline: `The browser can't see any MIDI input device.${outs}`, extra: 'Work through the checklist below, then press Rescan MIDI. The computer keyboard works meanwhile.' };
+}
+
+function renderMidi(r, err) {
+  const v = midiVerdict(r, err);
+  const colors = { ok: '#1f9d55', warn: '#d4a600', bad: '#dc2626', idle: '#9ca3af' };
+  $('pr-midi-status').innerHTML = `<span class="dot" style="background:${colors[v.level]}"></span><div><strong>${esc(v.headline)}</strong>${v.extra ? `<div>${esc(v.extra)}</div>` : ''}</div>`;
+  const rows = (list, kind) => list.map((p) => `<li>${kind}: <b>${esc(p.name)}</b>${p.manufacturer ? ` (${esc(p.manufacturer)})` : ''} · ${esc(p.state)}, ${esc(p.connection)}${p.error ? ` · <span class="bad">${esc(p.error)}</span>` : ''}</li>`).join('');
+  $('pr-midi-steps').innerHTML = `${v.level === 'ok' ? '' : `<ol>${MIDI_CHECKLIST.map((s) => `<li>${s}</li>`).join('')}</ol>`}
+    <div class="meta">What the browser reports: Web MIDI ${r.supported ? 'supported' : 'NOT supported'} · ${r.secure ? 'secure page' : 'INSECURE page'} · access ${r.accessGranted ? 'granted' : 'not requested'}</div>
+    <ul>${rows(r.inputs, 'Input') || '<li>No input ports.</li>'}${rows(r.outputs, 'Output')}</ul>`;
+  $('pr-midi-details').open = v.level !== 'ok' && v.level !== 'idle';
+  const connected = r.inputs.filter((i) => i.state === 'connected' && !i.error);
+  const keep = input.selected || '';
+  $('pr-device').innerHTML = '<option value="">All MIDI keyboards</option>' + connected.map((i) => `<option value="${esc(i.id)}">${esc(i.name)}</option>`).join('');
+  $('pr-device').value = connected.some((i) => i.id === keep) ? keep : '';
+  $('pr-connect').textContent = r.accessGranted ? 'Rescan MIDI' : 'Connect MIDI';
+}
+
+async function connectMidi({ fresh = false, quiet = false, waitMs } = {}) {
+  if (!quiet) $('pr-midi-status').innerHTML = '<span class="dot" style="background:#9ca3af"></span><strong>Looking for MIDI devices…</strong>';
+  try {
+    renderMidi(await input.connect({ fresh, waitMs }));
+  } catch (e) {
+    if (!(e instanceof MidiError)) throw e;
+    renderMidi(input.report(), e);
+  }
+}
+
+let liveTimer;
+function flashLive(text) {
+  const el = $('pr-midi-live');
+  el.textContent = text; el.classList.add('hit');
+  clearTimeout(liveTimer); liveTimer = setTimeout(() => { el.classList.remove('hit'); }, 700);
+}
+input.onChange = (r) => renderMidi(r);
+input.onActivity = ({ device, kind, note }) => flashLive(kind === 'other' ? `${device}: MIDI signal received` : `${device}: ${kind === 'note-on' ? '▶' : '■'} ${noteName(note)}`);
+input.onNote((e) => { if (e.type === 'on' && input.keysDown.has(e.note)) flashLive(`Computer keyboard: ▶ ${noteName(e.note)}`); });
+
+$('pr-connect').onclick = guard(() => connectMidi({ fresh: !!input.access }));
 $('pr-device').onchange = () => { input.selected = $('pr-device').value || null; };
+renderMidi(input.report());
+// If the browser already remembers permission, connect silently on load (and keep watching for hot-plugged devices).
+NoteInput.permission().then((p) => { if (p === 'granted') connectMidi({ quiet: true, waitMs: 1500 }).catch(showError); else if (p === 'denied') renderMidi(input.report(), new MidiError('MIDI access is blocked for this site in the browser.', 'Click the icon left of the address bar → Site settings → MIDI devices → Allow, then reload.')); });
 
 $('pr-record').onclick = guard(async () => {
   const btn = $('pr-record');
