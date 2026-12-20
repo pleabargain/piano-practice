@@ -1,4 +1,5 @@
-// Web MIDI input, computer-keyboard fallback, metronome and recorder.
+// Web MIDI input, computer-keyboard fallback, recorder and playback.
+import { Metronome } from './metronome.js';
 
 export class MidiError extends Error {
   constructor(message, hint) { super(message); this.hint = hint; }
@@ -54,7 +55,10 @@ export class NoteInput {
   onNote(fn) { this.listeners.add(fn); return () => this.listeners.delete(fn); }
   // lets on-screen keys use exactly the same path as a real keyboard
   inject(type, note) { this._emit(type, note, type === 'on' ? 90 : 0, performance.now()); }
-  _emit(type, note, velocity, time) { for (const fn of this.listeners) fn({ type, note, velocity, time }); }
+  // Some browsers/drivers give MIDI messages a timestamp of 0 or on another clock. Those notes used to be
+  // discarded as "before the count-in", so the take came back empty. Fall back to the arrival time.
+  static sane(time, now = performance.now()) { return Number.isFinite(time) && time > 0 && Math.abs(now - time) < 2000 ? time : now; }
+  _emit(type, note, velocity, time) { const t = NoteInput.sane(time); for (const fn of this.listeners) fn({ type, note, velocity, time: t }); }
 
   static get supported() { return typeof navigator !== 'undefined' && typeof navigator.requestMIDIAccess === 'function'; }
 
@@ -156,26 +160,42 @@ export class NoteInput {
   }
 }
 
+// Everything that makes sound goes through this small adapter so it can be replaced in tests.
+export function webAudio() {
+  const ctx = audioCtx();
+  return {
+    now: () => ctx.currentTime,
+    createBus: () => { const g = ctx.createGain(); g.connect(ctx.destination); return g; },
+    click: (time, accent, bus) => click(ctx, time, accent, bus),
+    tone: (time, midi, dur, vol, bus) => tone(ctx, time, midi, dur, vol, bus),
+  };
+}
+
 // Records notes relative to the downbeat of bar 1 (after the count-in).
+// metronome: boolean, or a function returning one that is checked live (so the user can switch it off mid-take).
+// Switched off means silent everywhere, including the count-in (which is still shown on screen).
 export class Recorder {
-  constructor(input) { this.input = input; this.active = null; }
+  constructor(input, deps = {}) {
+    this.input = input;
+    this.active = null;
+    this.audioFactory = deps.audio || webAudio;
+    this.timers = deps.timers || globalThis;
+    this.perfNow = deps.perfNow || (() => performance.now());
+  }
   noteCount() { return this.active ? this.active.events.length : 0; }
 
   start({ tempo, beatsPerBar, countInBeats, totalBeats, metronome, onBeat, onStop }) {
     if (this.active) throw new MidiError('A recording is already running.', 'Stop it first.');
-    const ctx = audioCtx();
+    const audio = this.audioFactory();
     const beatSec = 60 / tempo;
-    const t0Audio = ctx.currentTime + 0.15;
-    const downbeatPerf = performance.now() + (t0Audio - ctx.currentTime) * 1000 + countInBeats * beatSec * 1000;
+    const t0Audio = audio.now() + 0.15;
+    const downbeatPerf = this.perfNow() + (t0Audio - audio.now()) * 1000 + countInBeats * beatSec * 1000;
     const total = countInBeats + (totalBeats ?? 0);
-    const scheduled = totalBeats === undefined ? countInBeats + 64 : total;
-    for (let i = 0; i < scheduled; i++) {
-      const inCount = i < countInBeats;
-      if (metronome || inCount) click(ctx, t0Audio + i * beatSec, (i - (inCount ? 0 : countInBeats)) % beatsPerBar === 0 || (inCount && i === 0));
-    }
-    const rec = { events: [], open: new Map(), startedAt: new Date().toISOString(), downbeatPerf, timers: [], onStop };
+    const isOn = typeof metronome === 'function' ? metronome : () => !!metronome;
+    const met = new Metronome({ audio, tempo, beatsPerBar, startAt: t0Audio, downbeatBeat: countInBeats, lastBeat: totalBeats === undefined ? Infinity : total - 1, isOn, timers: this.timers }).start();
+    const rec = { events: [], open: new Map(), startedAt: new Date().toISOString(), downbeatPerf, timers: [], onStop, metronome: met, early: 0 };
     rec.unsub = this.input.onNote((e) => {
-      if (e.time < downbeatPerf - countInBeats * beatSec * 1000) return;
+      if (e.time < downbeatPerf - countInBeats * beatSec * 1000 - 250) { rec.early++; return; } // played before the count-in began
       const t = e.time - downbeatPerf;
       if (e.type === 'on') {
         const ev = { note: e.note, velocity: e.velocity, onMs: Math.round(t * 10) / 10, offMs: null };
@@ -186,16 +206,13 @@ export class Recorder {
       }
     });
     // beat callbacks for the UI (count-in display and playhead)
-    let i = 0;
     const tick = () => {
-      const elapsedBeats = (performance.now() - (downbeatPerf - countInBeats * beatSec * 1000)) / (beatSec * 1000);
+      const elapsedBeats = (this.perfNow() - (downbeatPerf - countInBeats * beatSec * 1000)) / (beatSec * 1000);
       onBeat && onBeat(elapsedBeats - countInBeats, elapsedBeats < countInBeats);
-      i++;
       if (totalBeats !== undefined && elapsedBeats >= total + 1) this.stop();
     };
-    rec.timers.push(setInterval(tick, 40));
+    rec.timers.push(this.timers.setInterval(tick, 40));
     this.active = rec;
-    void i;
   }
 
   stop() {
@@ -203,33 +220,39 @@ export class Recorder {
     if (!rec) return null;
     this.active = null;
     rec.unsub();
-    rec.timers.forEach(clearInterval);
-    const now = performance.now() - rec.downbeatPerf;
+    rec.timers.forEach((t) => this.timers.clearInterval(t));
+    rec.metronome.stop(); // silence the click immediately, nothing is queued beyond a few milliseconds
+    const now = this.perfNow() - rec.downbeatPerf;
     for (const ev of rec.open.values()) ev.offMs = Math.max(ev.onMs, now);
     const events = rec.events.filter((e) => e.offMs !== null);
-    const result = { events, startedAt: rec.startedAt };
+    const result = { events, startedAt: rec.startedAt, ignoredEarly: rec.early };
     rec.onStop && rec.onStop(result);
     return result;
   }
 }
 
-export function playPiece(piece, { onBeat, onDone } = {}) {
-  const ctx = audioCtx();
+// Plays the piece. metronome: boolean or live function, like Recorder. Returns a stop function.
+export function playPiece(piece, { onBeat, onDone, metronome } = {}, deps = {}) {
+  const audio = (deps.audio || webAudio)();
+  const timers = deps.timers || globalThis;
+  const perfNow = deps.perfNow || (() => performance.now());
   const beatSec = 60 / piece.tempo;
   const len = (piece.timeSignature[0] * 4) / piece.timeSignature[1];
-  const t0 = ctx.currentTime + 0.1;
-  const bus = ctx.createGain();
-  bus.connect(ctx.destination);
+  const t0 = audio.now() + 0.1;
+  const bus = audio.createBus();
   piece.measures.forEach((m, bi) => {
-    for (const hand of ['treble', 'bass']) for (const ev of m[hand]) for (const p of ev.pitches) tone(ctx, t0 + (bi * len + ev.beat) * beatSec, p, ev.duration * beatSec * 0.95, hand === 'bass' ? 0.16 : 0.09, bus);
-    for (let b = 0; b < len; b++) click(ctx, t0 + (bi * len + b) * beatSec, b === 0, bus);
+    for (const hand of ['treble', 'bass']) for (const ev of m[hand]) for (const p of ev.pitches) audio.tone(t0 + (bi * len + ev.beat) * beatSec, p, ev.duration * beatSec * 0.95, hand === 'bass' ? 0.16 : 0.09, bus);
   });
   const total = piece.measures.length * len;
-  const startPerf = performance.now() + 100;
-  const timer = setInterval(() => {
-    const beats = (performance.now() - startPerf) / (beatSec * 1000);
-    if (beats >= total) { clearInterval(timer); onDone && onDone(); return; }
+  const isOn = typeof metronome === 'function' ? metronome : () => !!metronome;
+  const met = new Metronome({ audio, tempo: piece.tempo, beatsPerBar: piece.timeSignature[0], startAt: t0, lastBeat: total - 1, isOn, timers }).start();
+  const startPerf = perfNow() + 100;
+  let finished = false;
+  const finish = () => { if (finished) return; finished = true; timers.clearInterval(timer); met.stop(); onDone && onDone(); };
+  const timer = timers.setInterval(() => {
+    const beats = (perfNow() - startPerf) / (beatSec * 1000);
+    if (beats >= total) { finish(); return; }
     if (beats >= 0) onBeat && onBeat(beats);
   }, 40);
-  return () => { clearInterval(timer); bus.disconnect(); onDone && onDone(); };
+  return () => { bus.gain.value = 0; bus.disconnect(); finish(); };
 }

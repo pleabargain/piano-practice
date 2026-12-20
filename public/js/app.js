@@ -1,6 +1,7 @@
 import { api, ApiClientError } from './api.js';
 import { renderStaff, statusKey } from './staff.js';
 import { NoteInput, Recorder, MidiError, KEYBOARD_HELP, playPiece, audioCtx, tone } from './midi.js';
+import { Metronome } from './metronome.js';
 import { createKeyboard, noteName as keyName } from './keyboard.js';
 import { buildSteps, evaluate, describeStep, describeFeedback } from './playalong.js';
 import { Mastery } from './mastery.js';
@@ -333,6 +334,7 @@ function startListen() {
   const label = () => { $('pr-listen').textContent = '■ Stop'; };
   label();
   listening = playPiece(piece, {
+    metronome: () => $('pr-metro').checked,
     onBeat: (b) => { state.practice.staff.setPlayhead(Math.floor(b / len), b % len); lightAt(piece, evs, b, true); },
     onDone: () => {
       listening = null; state.practice.staff.clearPlayhead(); clearLights(); $('pr-status').textContent = '';
@@ -476,7 +478,7 @@ async function startRecording({ continuing = false } = {}) {
   btn.textContent = '■ Stop'; btn.classList.add('on');
   recInfoRecording(piece);
   recorder.start({
-    tempo, beatsPerBar: piece.timeSignature[0], countInBeats: countIn, totalBeats: piece.measures.length * len, metronome: $('pr-metro').checked,
+    tempo, beatsPerBar: piece.timeSignature[0], countInBeats: countIn, totalBeats: piece.measures.length * len, metronome: () => $('pr-metro').checked, // checked live, so switching it off takes effect immediately
     onBeat: (b, counting) => {
       const c = $('rec-count'); if (c) c.textContent = recorder.noteCount();
       $('pr-status').textContent = counting ? `Count-in… ${Math.ceil(-b)}` : `Recording${mastery.runs ? ` (run ${mastery.runs + 1})` : ''}: bar ${Math.min(piece.measures.length, Math.floor(b / len) + 1)}`;
@@ -653,6 +655,17 @@ document.addEventListener('click', (e) => { if (!e.target.closest('.popover, .co
 document.addEventListener('keydown', (e) => { if (e.key === 'Escape') closePopovers(); });
 // show the quick-start once, on the very first visit to Practice
 if (!localStorage.getItem('help-seen') && location.hash.startsWith('#practice')) { localStorage.setItem('help-seen', '1'); togglePopover('help-btn', 'pop-help', true); }
+
+// flipping the metronome checkbox mutes/unmutes every running click at once
+$('pr-metro').addEventListener('change', () => Metronome.refreshAll());
+
+// keep the page padding equal to the keyboard dock's real height (it changes with window size)
+{
+  const dock = $('keyboard-dock');
+  const sync = () => document.documentElement.style.setProperty('--dock-h', `${dock.offsetHeight || 0}px`);
+  if (typeof ResizeObserver === 'function') new ResizeObserver(sync).observe(dock);
+  window.addEventListener('resize', sync); sync();
+}
 
 // ---------- start
 window.addEventListener('unhandledrejection', (e) => showError(e.reason));

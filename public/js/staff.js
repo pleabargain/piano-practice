@@ -30,6 +30,35 @@ export function spell(midi, key) {
   return { letter: name[0], acc: name[1] || '', step: octave * 7 + LETTER[name[0]] };
 }
 
+// How far to scroll (positive = down) so a block spanning [top, bottom] sits inside [availTop, availBottom].
+// 0 when it is already fully visible. A block that fits is centred; one that is too tall is aligned to the top.
+export function scrollDeltaFor({ top, bottom, availTop, availBottom }) {
+  if (top >= availTop && bottom <= availBottom) return 0;
+  const avail = availBottom - availTop;
+  return Math.round(bottom - top <= avail ? (top + bottom) / 2 - (availTop + availBottom) / 2 : top - availTop);
+}
+
+// Scroll the page so the staff line (system) being played is never under the sticky header or the keyboard dock.
+function revealSystem(svgEl, sysIndex, sysH, width, track) {
+  if (typeof window === 'undefined' || typeof document === 'undefined' || !svgEl || typeof svgEl.getBoundingClientRect !== 'function') return;
+  const now = Date.now();
+  if (sysIndex === track.sys && now - track.at < 250) return; // same line: only re-check a few times a second
+  track.sys = sysIndex; track.at = now;
+  if (now - track.scrolledAt < 450) return; // let the previous smooth scroll finish before correcting again
+  const rect = svgEl.getBoundingClientRect();
+  const scale = rect.width / width;
+  const top = rect.top + sysIndex * sysH * scale;
+  const header = document.querySelector('header');
+  const dock = document.getElementById('keyboard-dock');
+  const dockVisible = dock && dock.offsetParent !== null;
+  const delta = scrollDeltaFor({
+    top, bottom: top + sysH * scale,
+    availTop: (header ? header.getBoundingClientRect().bottom : 0) + 8,
+    availBottom: (dockVisible ? dock.getBoundingClientRect().top : window.innerHeight) - 8,
+  });
+  if (delta) { track.scrolledAt = now; window.scrollBy({ top: delta, behavior: 'smooth' }); }
+}
+
 const esc = (s) => String(s).replace(/[&<>"]/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;' })[c]);
 const num = (n) => Math.round(n * 100) / 100;
 const barLen = (ts) => (ts[0] * 4) / ts[1];
@@ -103,11 +132,14 @@ export function renderStaff(container, piece, opts = {}) {
   container.innerHTML = `<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 ${W} ${H}" width="${W}" height="${H}" class="staff" role="img" aria-label="Sheet music: ${esc(piece.title)}">${out.join('')}<line id="playhead" x1="0" x2="0" y1="0" y2="0" class="playhead" visibility="hidden"/></svg>`;
   const ph = container.querySelector('#playhead');
   let lastSig = null;
+  const svgEl = container.querySelector('svg');
+  const track = { sys: -1, at: 0, scrolledAt: 0 };
   return {
     setPlayhead(barIdx, beat) {
       const bi = Math.min(Math.max(0, barIdx), bars - 1);
       const g = systemGeo[Math.floor(bi / perSystem)];
       const x = g.x0 + (bi - g.firstBar) * g.barW + 16 + (Math.min(beat, len) / len) * (g.barW - 32);
+      revealSystem(svgEl, Math.floor(bi / perSystem), SYS_H, W, track);
       ph.setAttribute('x1', x); ph.setAttribute('x2', x);
       ph.setAttribute('y1', g.topT - 6); ph.setAttribute('y2', g.topB + 4 * GAP + 6);
       ph.setAttribute('visibility', 'visible');

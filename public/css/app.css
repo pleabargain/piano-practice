@@ -78,7 +78,7 @@ dialog textarea { width:100%; font:13px/1.4 ui-monospace,Consolas,monospace; }
 #pr-midi ol { padding-left:20px; } #pr-midi li { margin:4px 0; } .bad { color:var(--danger); }
 
 [hidden] { display:none !important; }
-main { padding-bottom:210px; }
+main { padding-bottom:calc(var(--dock-h, 210px) + 24px); }
 .c-right { color:#2563eb; font-weight:600; } .c-left { color:#7c3aed; font-weight:600; } .c-user { color:#16a34a; font-weight:600; }
 .howto summary { cursor:pointer; font-weight:600; } .howto ol { margin:8px 0 10px; padding-left:22px; } .howto li { margin:5px 0; }
 .status { font-size:22px; }
@@ -86,7 +86,7 @@ main { padding-bottom:210px; }
 .dock-legend { display:flex; gap:16px; align-items:center; font-size:13px; color:#e5e7eb; padding:0 2px 5px; flex-wrap:wrap; }
 .dock-legend .c-right { color:#93c5fd; } .dock-legend .c-left { color:#c4b5fd; } .dock-legend .c-user { color:#86efac; }
 .dock-note { margin-left:auto; color:#9ca3af; }
-.piano { position:relative; height:clamp(96px, 11vw, 150px); user-select:none; touch-action:none; }
+.piano { position:relative; height:min(clamp(80px, 11vw, 150px), 20vh); user-select:none; touch-action:none; }
 .key { position:absolute; top:0; box-sizing:border-box; transition:background .06s; cursor:pointer; }
 .key.white { height:100%; background:linear-gradient(#fff,#f3f3f3); border:1px solid #6b7280; border-radius:0 0 4px 4px; }
 .key.black { height:62%; background:linear-gradient(#374151,#000); border-radius:0 0 3px 3px; z-index:2; border:1px solid #000; }

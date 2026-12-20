@@ -93,3 +93,13 @@ test('computer keyboard fallback emits notes', () => {
   listeners.keyup({ key: 'a', target: { tagName: 'BODY' } });
   assert.deepEqual(got, [['on', 60], ['off', 60]]);
 });
+
+test('MIDI messages with a bogus timestamp (0, NaN, other clock) still get recorded', async () => {
+  const { NoteInput } = await import('../public/js/midi.js');
+  const now = 50000;
+  assert.equal(NoteInput.sane(0, now), now);
+  assert.equal(NoteInput.sane(NaN, now), now);
+  assert.equal(NoteInput.sane(undefined, now), now);
+  assert.equal(NoteInput.sane(1.7e12, now), now, 'epoch-based clock');
+  assert.equal(NoteInput.sane(49900, now), 49900, 'a normal timestamp is kept');
+});
