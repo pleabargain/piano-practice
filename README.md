@@ -34,6 +34,9 @@ Everything the UI does goes through `/api/v1`: fetch an exact piece or bar, CRUD
 ### Errors are built to be traced
 Every error has a `code`, a specific `message`, a `hint`, per-field `details`, and a `requestId` that is also the `X-Request-Id` header and appears in the server log. Unexpected server bugs return the exception type, message and source line and log the full stack under the same id. A contract test and a fuzz test enforce this for every endpoint, so no input can produce a bare or anonymous error.
 
+## What's next
+See [docs/ROADMAP.md](docs/ROADMAP.md) for todos and ideas ranked by difficulty and value for a new player.
+
 ## Layout
 ```
 server/   router, validation, store, analysis, generator, MIDI file writer, repertoire
