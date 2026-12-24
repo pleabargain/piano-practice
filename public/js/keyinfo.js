@@ -4,8 +4,8 @@
 
 // The key signatures the app supports: tonic pitch class and number of sharps (+) or flats (-).
 export const KEY_TABLE = {
-  C: { pc: 0, acc: 0 }, G: { pc: 7, acc: 1 }, D: { pc: 2, acc: 2 }, A: { pc: 9, acc: 3 }, E: { pc: 4, acc: 4 },
-  F: { pc: 5, acc: -1 }, Bb: { pc: 10, acc: -2 }, Eb: { pc: 3, acc: -3 }, Ab: { pc: 8, acc: -4 },
+  C: { pc: 0, acc: 0 }, G: { pc: 7, acc: 1 }, D: { pc: 2, acc: 2 }, A: { pc: 9, acc: 3 }, E: { pc: 4, acc: 4 }, B: { pc: 11, acc: 5 }, 'F#': { pc: 6, acc: 6 },
+  F: { pc: 5, acc: -1 }, Bb: { pc: 10, acc: -2 }, Eb: { pc: 3, acc: -3 }, Ab: { pc: 8, acc: -4 }, Db: { pc: 1, acc: -5 },
 };
 const SHARP = ['C', 'C#', 'D', 'D#', 'E', 'F', 'F#', 'G', 'G#', 'A', 'A#', 'B'];
 const FLAT = ['C', 'Db', 'D', 'Eb', 'E', 'F', 'Gb', 'G', 'Ab', 'A', 'Bb', 'B'];
@@ -15,6 +15,19 @@ const FLAT_ORDER = ['B', 'E', 'A', 'D', 'G', 'C', 'F'];
 
 const pretty = (name) => name.replace('#', '♯').replace(/(?<=[A-G])b/, '♭');
 export const pcName = (pc, key) => ((KEY_TABLE[key] && KEY_TABLE[key].acc < 0) ? FLAT : SHARP)[((pc % 12) + 12) % 12];
+
+// The seven note names of a major key, one per letter (F# major: F# G# A# B C# D# E#).
+export function scaleNames(key) {
+  const LETTERS = ['C', 'D', 'E', 'F', 'G', 'A', 'B'];
+  const NAT = { C: 0, D: 2, E: 4, F: 5, G: 7, A: 9, B: 11 };
+  const { pc } = KEY_TABLE[key];
+  const start = LETTERS.indexOf(key[0]);
+  return SCALE.map((iv, i) => {
+    const letter = LETTERS[(start + i) % 7];
+    const diff = ((pc + iv - NAT[letter]) % 12 + 18) % 12 - 6; // -6..5
+    return letter + (diff > 0 ? '#'.repeat(diff) : 'b'.repeat(-diff));
+  });
+}
 
 // "C", "Am", "F#m7" -> "0", "9m", "6m" (root pitch class + triad quality), or null
 export function chordId(symbol) {
@@ -53,17 +66,23 @@ export function keyMode(key, chords = []) {
  * Everything to tell a player about a piece's key.
  * key: the key signature (a KEY_TABLE key); chords: chord symbols in order (may repeat).
  */
-export function keyInfo(key, chords = []) {
+export function keyInfo(key, chords = [], explicitMode) {
   const k = KEY_TABLE[key] ? key : 'C';
   const { pc, acc } = KEY_TABLE[k];
   const n = Math.abs(acc);
   const accNames = (acc > 0 ? SHARP_ORDER : FLAT_ORDER).slice(0, n).map((l) => `${l}${acc > 0 ? '♯' : '♭'}`);
   const signature = n === 0 ? 'no sharps or flats' : `${n} ${acc > 0 ? 'sharp' : 'flat'}${n > 1 ? 's' : ''} (${accNames.join(' ')})`;
-  const scale = SCALE.map((i) => pretty(pcName(pc + i, k))).join(' ');
+  const names = scaleNames(k).map(pretty);
+  // a minor key's scale starts on its 6th note (A minor: A B C D E F G)
+  const scale = (explicitMode === 'minor' ? [...names.slice(5), ...names.slice(0, 5)] : names).join(' ');
   const relativeMinor = `${pretty(pcName(pc + 9, k))} minor`;
-  const mode = keyMode(k, chords);
+  const guessed = keyMode(k, chords);
+  const mode = explicitMode === 'minor' ? { tonic: pcName(pc + 9, k), mode: 'minor', name: `${pretty(pcName(pc + 9, k))} minor` }
+    : explicitMode === 'major' ? { tonic: k, mode: 'major', name: `${pretty(k)} major` } : guessed;
   const unique = [...new Set(chords.filter(Boolean))];
-  const outside = unique.filter((c) => !fits(k, c));
+  // in a minor key the V chord is usually major (E or E7 in A minor): that belongs too
+  const minorV = mode.mode === 'minor' ? String((pc + 9 + 7) % 12) : null;
+  const outside = unique.filter((c) => !fits(k, c) && chordId(c) !== minorV);
   // another supported key that every chord belongs to, when the written one does not fit
   let suggestion = null;
   if (outside.length) {
@@ -74,7 +93,9 @@ export function keyInfo(key, chords = []) {
     }
   }
   return {
-    key: k, name: `${pretty(k)} major`, heardAs: mode.mode === 'minor' ? mode.name : null, mode,
+    key: k, name: explicitMode === 'minor' ? mode.name : `${pretty(k)} major`, heardAs: !explicitMode && mode.mode === 'minor' ? mode.name : null, mode,
+    signatureOf: explicitMode === 'minor' ? `${pretty(k)} major` : null,
+    relative: explicitMode === 'minor' ? `relative major ${pretty(k)} major` : `relative minor ${relativeMinor}`,
     signature, scale, relativeMinor, outside: outside.map(pretty), suggestion,
   };
 }

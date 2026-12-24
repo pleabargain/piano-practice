@@ -140,3 +140,38 @@ test('API: a section take is stored, analysed and reported with real bar numbers
   assert.deepEqual(a.body.bars.map((b) => b.bar), [2]);
   assert.equal(a.body.voicing.chords[0].symbol, 'G');
 });
+
+test('the analysis lists the inversion played for each chord', () => {
+  const a = analyze(take((p, hand) => (hand === 'treble' && p === 72 ? 60 : p)), piece);
+  const c = a.voicing.summary.inversions.find((i) => i.symbol === 'C');
+  assert.deepEqual([c.played, c.written, c.matches], ['root position', '1st inversion', false]);
+  assert.deepEqual(c.keys, ['C4', 'E4', 'G4']);
+  assert.ok(a.feedback.some((f) => f.startsWith('Inversions you played: C root position (C4-E4-G4)')), a.feedback.join('\n'));
+});
+
+test('API: Easier uses the chord shapes and left-hand octave you played; Harder uses the other inversions', async (t) => {
+  const app = await startApp();
+  t.after(app.close);
+  const { id: _i, ...body } = piece; void _i;
+  const p = await app.call('POST', '/pieces', body);
+  // right hand C4-E4-G4 for C (root position instead of 1st inversion), left hand an octave up
+  const played = take((x, hand) => (hand === 'treble' && x === 72 ? 60 : hand === 'bass' ? x + 12 : x));
+  const r = await app.call('POST', '/recordings', { ...played, id: undefined, pieceId: p.body.id });
+  await app.call('POST', `/recordings/${r.body.id}/analyze`, {});
+  const gen = (voicing) => app.call('POST', '/generate', { progression: ['C', 'G', 'Am', 'F'], key: 'C', bars: 8, difficulty: 1, seed: 3, basedOnRecordingId: r.body.id, voicing });
+  const easy = await gen('as-played');
+  assert.equal(easy.status, 200, JSON.stringify(easy.body));
+  const cBars = easy.body.piece.measures.filter((_, i) => easy.body.piece.chords[i] && easy.body.piece.chords[i].symbol === 'C');
+  assert.ok(cBars.length);
+  for (const m of cBars) assert.deepEqual(m.treble.find((e) => e.pitches.length).pitches, [60, 64, 67], 'your C shape');
+  assert.equal(easy.body.meta.voicing.bassShift, 12, 'left hand up an octave, as played');
+  assert.ok(easy.body.meta.voicing.shapes.C[0].startsWith('root position (C4-E4-G4)'));
+  const hard = await gen('other-inversions');
+  assert.equal(hard.status, 200, JSON.stringify(hard.body));
+  const shapes = hard.body.piece.measures.filter((_, i) => hard.body.piece.chords[i].symbol === 'C').map((m) => m.treble.find((e) => e.pitches.length).pitches);
+  assert.ok(shapes.every((s) => s[0] % 12 !== 0), `no root-position C in Harder: ${JSON.stringify(shapes)}`);
+  assert.ok(hard.body.meta.voicing.shapes.C.every((x) => !x.startsWith('root position')));
+  const bad = await app.call('POST', '/generate', { voicing: 'as-played' });
+  assert.equal(bad.status, 400);
+  assert.ok(bad.body.error.details.some((d) => d.field === 'basedOnRecordingId'));
+});

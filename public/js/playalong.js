@@ -8,7 +8,7 @@
 
 const SHARP = ['C', 'C#', 'D', 'D#', 'E', 'F', 'F#', 'G', 'G#', 'A', 'A#', 'B'];
 const FLAT = ['C', 'Db', 'D', 'Eb', 'E', 'F', 'Gb', 'G', 'Ab', 'A', 'Bb', 'B'];
-const FLAT_KEYS = new Set(['F', 'Bb', 'Eb', 'Ab']);
+const FLAT_KEYS = new Set(['F', 'Bb', 'Eb', 'Ab', 'Db']);
 export const pcName = (pc, key = 'C') => (FLAT_KEYS.has(key) ? FLAT : SHARP)[((pc % 12) + 12) % 12];
 
 export function buildSteps(piece) {

@@ -1,5 +1,6 @@
 import { ApiError, show } from './errors.js';
 import { KEYS, PROGRESSIONS, resolveChord, trebleVoicing, bassNotes } from './theory.js';
+export { chordShapes } from './theory.js';
 import { TIME_SIGNATURES, barLength, figureOf } from './rhythm.js';
 
 // Rhythm patterns per time signature and difficulty level.
@@ -81,7 +82,13 @@ export function validateGenerateParams(input) {
 }
 
 // weakFigures: [{figure, score}] from an analysis; weak figures are picked more often.
-export function generatePiece(params, weakFigures = []) {
+// opts.shapes: { C: [[60, 64, 67], ...], ... } right-hand shapes per chord, used in turn each time
+//   the chord comes round (instead of the automatic voicing); opts.bassShift: move the left hand by
+//   this many semitones (e.g. 12 = an octave up, where the player put it).
+export function generatePiece(params, weakFigures = [], opts = {}) {
+  const shapes = opts.shapes || {};
+  const used = new Map();
+  const bassShift = opts.bassShift || 0;
   const { key, timeSignature, tempo, difficulty, chords, bars, seed, progressionName } = params;
   const rand = rng(seed);
   const tsKey = timeSignature.join('/');
@@ -106,9 +113,17 @@ export function generatePiece(params, weakFigures = []) {
   for (let b = 0; b < bars; b++) {
     const symbol = chords[b % chords.length];
     chordList.push({ bar: b + 1, beat: 0, symbol });
-    const voicing = trebleVoicing(symbol, center);
+    let voicing;
+    if (shapes[symbol] && shapes[symbol].length) {
+      const n = used.get(symbol) || 0;
+      used.set(symbol, n + 1);
+      const pitches = shapes[symbol][n % shapes[symbol].length];
+      voicing = { pitches, mean: pitches.reduce((x, y) => x + y, 0) / pitches.length };
+    } else voicing = trebleVoicing(symbol, center);
     center = voicing.mean;
-    const { root, fifth } = bassNotes(symbol);
+    const base = bassNotes(symbol);
+    const shift = (p) => { const q = p + bassShift; return q < 28 || q > 64 ? p : q; };
+    const root = shift(base.root), fifth = shift(base.fifth);
 
     // avoid repeating the exact same pattern twice in a row when there is a choice
     let entry = pick(trebleBank, trebleWeights, rand);

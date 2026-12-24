@@ -1,7 +1,8 @@
 // Grand-staff SVG renderer: treble + bass clef, key/time signature, chord symbols,
 // beamed eighths, rests, ledger lines and per-note colouring from an analysis.
 
-const KEY_ACC = { C: 0, G: 1, D: 2, A: 3, E: 4, F: -1, Bb: -2, Eb: -3, Ab: -4 };
+const KEY_ACC = { C: 0, G: 1, D: 2, A: 3, E: 4, B: 5, 'F#': 6, F: -1, Bb: -2, Eb: -3, Ab: -4, Db: -5 };
+const NATURAL = { C: 0, D: 2, E: 4, F: 5, G: 7, A: 9, B: 11 };
 const SHARP = ['C', 'C#', 'D', 'D#', 'E', 'F', 'F#', 'G', 'G#', 'A', 'A#', 'B'];
 const FLAT = ['C', 'Db', 'D', 'Eb', 'E', 'F', 'Gb', 'G', 'Ab', 'A', 'Bb', 'B'];
 const LETTER = { C: 0, D: 1, E: 2, F: 3, G: 4, A: 5, B: 6 };
@@ -25,6 +26,15 @@ export function keyAccidentals(key) {
 }
 
 export function spell(midi, key) {
+  // a note of the key is written with the letter the key signature gives it (E# in F# major, not F)
+  const sig = keyAccidentals(key);
+  for (const letter of Object.keys(sig)) {
+    const pc = (NATURAL[letter] + (sig[letter] === '#' ? 1 : -1) + 12) % 12;
+    if (pc === midi % 12) {
+      const octave = Math.floor((midi - (sig[letter] === '#' ? 1 : -1)) / 12) - 1; // B#3 is C4's key; Cb4 is B3's
+      return { letter, acc: sig[letter], step: octave * 7 + LETTER[letter] };
+    }
+  }
   const name = ((KEY_ACC[key] ?? 0) >= 0 ? SHARP : FLAT)[midi % 12];
   const octave = Math.floor(midi / 12) - 1;
   return { letter: name[0], acc: name[1] || '', step: octave * 7 + LETTER[name[0]] };

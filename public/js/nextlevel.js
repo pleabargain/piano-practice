@@ -40,10 +40,12 @@ export function practiceChoices(piece, tempo) {
   const harder = level < MAX_LEVEL
     ? { difficulty: level + 1, tempo: t, change: `rhythm level ${level + 1}` }
     : { difficulty: level, tempo: clampT(t * 1.1), change: `faster, ${clampT(t * 1.1)} BPM` };
+  // Easier keeps the chord shapes you already play (so it feels familiar); Harder moves the same
+  // chords through the other inversions.
   return [
-    { id: 'easier', label: 'Easier', ...easier },
-    { id: 'same', label: 'Same level', difficulty: level, tempo: t, change: `new rhythms, level ${level}` },
-    { id: 'harder', label: 'Harder', ...harder },
+    { id: 'easier', label: 'Easier', ...easier, voicing: 'as-played', shapes: 'your chord shapes' },
+    { id: 'same', label: 'Same level', difficulty: level, tempo: t, change: `new rhythms, level ${level}`, voicing: 'auto', shapes: null },
+    { id: 'harder', label: 'Harder', ...harder, voicing: 'other-inversions', shapes: 'other inversions' },
   ];
 }
 
@@ -57,7 +59,7 @@ export function generateBody(piece, choice, recordingId) {
     tempo: choice.tempo,
     bars: Math.min(32, Math.max(1, piece.measures.length)),
     difficulty: choice.difficulty,
-    ...(recordingId ? { basedOnRecordingId: recordingId } : {}),
+    ...(recordingId ? { basedOnRecordingId: recordingId, voicing: choice.voicing || 'auto' } : choice.voicing === 'other-inversions' ? { voicing: 'other-inversions' } : {}),
   };
 }
 

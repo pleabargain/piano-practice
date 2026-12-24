@@ -10,6 +10,9 @@ Ranked for a **new piano player**. Each item has **Difficulty** (how hard the co
 
 ## Recently done
 - [x] **Continuous loop**: Record keeps going from bar 1 without stopping; each time through is saved and scored as its own take.
+- [x] **Transpose** to any of the 12 major and 12 minor keys (with mode changes), and B, F♯, D♭ key signatures.
+- [x] **Inversion-aware lessons**: the analysis lists the inversion you used per chord; Easier lessons use your shapes, Harder ones the other inversions.
+- [x] **Freeplay challenges**: progression cards checked bar by bar.
 - [x] **Freeplay**: record a riff, see its key, chords and rhythms, and build a lesson from it (as played, or a new exercise on its chords at an easier, same or harder level).
 - [x] **Chords you played**: written vs played inversion for every chord, wrong keys and wrong octaves named.
 - [x] **Loop a section until mastered**: choose bars; a clean run needs timing, keys, notes and (optionally) the written chord shape.

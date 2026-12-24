@@ -30,7 +30,7 @@ test('easier lowers the level, harder raises it, same keeps it', () => {
 });
 
 test('at the lowest/highest level the tempo changes instead', () => {
-  assert.deepEqual(practiceChoices(pop(1), 80)[0], { id: 'easier', label: 'Easier', difficulty: 1, tempo: 68, change: 'slower, 68 BPM' });
+  assert.deepEqual(practiceChoices(pop(1), 80)[0], { id: 'easier', label: 'Easier', difficulty: 1, tempo: 68, change: 'slower, 68 BPM', voicing: 'as-played', shapes: 'your chord shapes' });
   const h = practiceChoices(pop(4), 100)[2];
   assert.equal(h.difficulty, 4); assert.equal(h.tempo, 110);
   assert.equal(practiceChoices(pop(1), 22)[0].tempo, 20, 'never below 20 BPM');
@@ -41,7 +41,8 @@ test('the generate body is accepted by the server and keeps chords, key and leng
   for (const c of practiceChoices(p, 80)) {
     const body = generateBody(p, c, 'r_1');
     assert.equal(body.basedOnRecordingId, 'r_1');
-    const { basedOnRecordingId, ...params } = body; void basedOnRecordingId;
+    assert.equal(body.voicing, c.voicing);
+    const { basedOnRecordingId, voicing, ...params } = body; void basedOnRecordingId; void voicing;
     const { piece, meta } = generatePiece(validateGenerateParams(params));
     assert.equal(meta.difficulty, c.difficulty);
     assert.deepEqual(piece.chords.map((x) => x.symbol), ['C', 'G', 'Am', 'F']);

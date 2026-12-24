@@ -7,6 +7,7 @@ import { buildSteps, evaluate, describeStep, describeFeedback } from './playalon
 import { Mastery, recordClean } from './mastery.js';
 import { normalizeSection, sliceSection, sectionLabel, shiftId } from './section.js';
 import { keyInfo } from './keyinfo.js';
+import { TARGET_KEYS, homeKey } from './transpose.js';
 import { loopPosition, splitPasses, passCoverage } from './looprec.js';
 import { practiceChoices, generateBody, choiceTitle, barChords } from './nextlevel.js';
 
@@ -168,7 +169,7 @@ async function selectPiece(id, recordingId) {
   if (recordingId) {
     let a = await api.get(`/recordings/${recordingId}/analysis`);
     // analyses stored before the "Chords you played" report existed are analysed again once
-    if (!a.voicing) a = await api.post(`/recordings/${recordingId}/analyze`, {});
+    if (!a.voicing || !a.voicing.summary.inversions) a = await api.post(`/recordings/${recordingId}/analyze`, {});
     state.practice.analysis = a;
     $('pr-tempo').value = a.tempo;
     if (a.section) { $('pr-from').value = a.section.fromBar; $('pr-to').value = a.section.toBar; }
@@ -181,17 +182,35 @@ async function selectPiece(id, recordingId) {
 }
 
 // ---------- the key: name, key signature, scale, and whether the chords fit it
-const keyLabel = (p) => { const k = keyInfo(p.key, (p.chords || []).map((c) => c.symbol)); return k.heardAs ? `${k.name} (heard as ${k.heardAs})` : k.name; };
+const keyLabel = (p) => { const k = keyInfo(p.key, (p.chords || []).map((c) => c.symbol), p.mode); return k.heardAs ? `${k.name} (heard as ${k.heardAs})` : k.name; };
 function keyInfoHtml(piece, { fix = false } = {}) {
-  const k = keyInfo(piece.key, (piece.chords || []).map((c) => c.symbol));
+  const k = keyInfo(piece.key, (piece.chords || []).map((c) => c.symbol), piece.mode);
   const warn = k.outside.length
     ? `<div class="key-warn">⚠ ${k.outside.map(esc).join(', ')} ${k.outside.length > 1 ? 'are' : 'is'} not in ${esc(k.name)}.${k.suggestion ? ` Every chord fits <b>${esc(k.suggestion.also)}</b>.${fix ? ` <button class="small" data-setkey="${esc(k.suggestion.key)}" title="Change the key signature; the notes stay the same">Change key signature to ${esc(keyInfo(k.suggestion.key).name)}</button>` : ''}` : ''}</div>`
     : '';
   return `<div class="keyline"><span class="keybadge" title="Scale: ${esc(k.scale)}">🎼 Key: <b>${esc(k.name)}</b></span>${k.heardAs ? ` <span class="meta">heard as <b>${esc(k.heardAs)}</b> (it starts or ends on that chord)</span>` : ''}
-    <span class="meta">· ${esc(k.signature)} · scale ${esc(k.scale)} · relative minor ${esc(k.relativeMinor)}</span></div>${warn}`;
+    ${fix ? transposeHtml(piece) : ''}
+    <span class="meta">· ${k.signatureOf ? `key signature of ${esc(k.signatureOf)}: ` : ''}${esc(k.signature)} · scale ${esc(k.scale)} · ${esc(k.relative)}</span></div>${warn}`;
+}
+function transposeHtml(piece) {
+  const home = homeKey(piece);
+  const current = home.mode === 'minor' ? `${home.tonic}m` : home.tonic;
+  const opt = (k) => `<option value="${esc(k.id)}"${k.id === current ? ' selected' : ''}>${esc(k.label)}${k.id === current ? ' (now)' : ''}</option>`;
+  return `<span class="transpose" title="Make a copy of this piece in another key. The original stays in your library.">Transpose to <select id="pr-transpose" aria-label="Transpose to key">
+    <optgroup label="Major">${TARGET_KEYS.filter((k) => k.mode === 'major').map(opt).join('')}</optgroup>
+    <optgroup label="Minor">${TARGET_KEYS.filter((k) => k.mode === 'minor').map(opt).join('')}</optgroup></select>
+    <button class="small" id="pr-transpose-go">↕ Transpose</button></span>`;
 }
 function renderKeyInfo(piece) {
   $('pr-keyinfo').innerHTML = keyInfoHtml(piece, { fix: true });
+  $('pr-transpose-go').onclick = guard(async () => {
+    const to = $('pr-transpose').value;
+    const home = homeKey(piece);
+    if (to === (home.mode === 'minor' ? `${home.tonic}m` : home.tonic)) { toast(`It is already in ${home.label}. Pick another key.`); return; }
+    const res = await api.post(`/pieces/${piece.id}/transpose?save=true`, { to });
+    toast(`Transposed from ${res.from} to ${res.to}. Saved as a new piece; the original is still in your library.`);
+    location.hash = `#practice/${res.piece.id}`;
+  });
   const b = $('pr-keyinfo').querySelector('[data-setkey]');
   if (b) b.onclick = guard(async () => {
     await api.patch(`/pieces/${piece.id}`, { key: b.dataset.setkey });
@@ -285,6 +304,8 @@ function chordsPlayedHtml(a) {
     <td><button class="small" data-loopbar="${c.bar}" title="Practise only bar ${c.bar} until it is mastered">🔁 Bar ${c.bar}</button></td></tr>`).join('');
   return `<div class="panel chords-played"><strong>Chords you played</strong>
     <div class="meta">${s.chords} chords · ${s.asWritten} as written · ${s.otherInversion} in another inversion · ${s.wrongKeys} wrong key${s.wrongKeys === 1 ? '' : 's'} · ${s.wrongOctaveOutsideInversion ?? s.wrongOctave} key${(s.wrongOctaveOutsideInversion ?? s.wrongOctave) === 1 ? '' : 's'} in the wrong octave · ${s.missed} missed</div>
+    ${s.inversions && s.inversions.length ? `<div class="inv-summary"><b>Inversions you played:</b> ${s.inversions.map((i) => `<span class="chip ${i.matches ? '' : 'inv'}" title="Written: ${esc(i.written || '–')}"><b>${esc(i.symbol)}</b> ${esc(i.played)} <small>${esc(i.keys.join('-'))}</small>${i.matches ? ' ✓' : ` <small>(written ${esc(i.written || '–')})</small>`}</span>`).join(' ')}
+      <div class="meta">⬇ Easier lessons use these shapes so you can succeed; ⬆ Harder lessons move the same chords through the other inversions.</div></div>` : ''}
     <div class="tablewrap"><table><tr><th>Bar·beat</th><th>Chord</th><th>Written</th><th>You played</th><th>Result</th><th></th></tr>${rows}</table></div>
     <div class="meta">Inversion = which chord note is lowest in your right hand (root position, 1st inversion = 3rd lowest, 2nd inversion = 5th lowest). RH right hand, LH left hand.</div></div>`;
 }
@@ -298,7 +319,7 @@ function nextPieceHtml() {
   const choices = nextChoices();
   if (!choices.length) return '';
   return `<div class="nextpiece"><div class="meta">Practice next: a new piece on the same chords that drills these weak spots</div>
-    <div class="seg" role="group" aria-label="Next practice piece">${choices.map((c) => `<button class="small${c.id === 'same' ? ' primary' : ''}" data-next="${c.id}" title="${esc(c.change)}">${c.id === 'easier' ? '⬇ ' : c.id === 'harder' ? '⬆ ' : ''}${esc(c.label)}<small>${esc(c.change)}</small></button>`).join('')}</div></div>`;
+    <div class="seg" role="group" aria-label="Next practice piece">${choices.map((c) => `<button class="small${c.id === 'same' ? ' primary' : ''}" data-next="${c.id}" title="${esc(c.change)}${c.shapes ? ` · ${esc(c.shapes)}` : ''}">${c.id === 'easier' ? '⬇ ' : c.id === 'harder' ? '⬆ ' : ''}${esc(c.label)}<small>${esc(c.change)}${c.shapes ? ` · ${esc(c.shapes)}` : ''}</small></button>`).join('')}</div></div>`;
 }
 async function makeNextPiece(id, recordingId) {
   const piece = state.practice.piece;
@@ -312,7 +333,9 @@ async function makeNextPiece(id, recordingId) {
   $('gen-tempo').value = choice.tempo; $('gen-bars').value = res.piece.measures.length; $('gen-level').value = String(choice.difficulty);
   $('gen-ts').value = piece.timeSignature.join('/');
   location.hash = `#generate/${recordingId}`;
-  toast(`${choice.label}: ${choice.change}. Listen, then save it to practice.`);
+  const shapes = res.meta.voicing && res.meta.voicing.shapes ? Object.entries(res.meta.voicing.shapes).map(([sym, list]) => `${sym}: ${list.join(' / ')}`).join(' · ') : '';
+  if (shapes) state.draft.note = `${choice.voicing === 'as-played' ? 'Your chord shapes' : 'Other inversions'} · ${shapes}${res.meta.voicing.bassShift ? ` · left hand ${res.meta.voicing.bassShift > 0 ? 'up' : 'down'} ${Math.abs(res.meta.voicing.bassShift) / 12} octave, as you played it` : ''}`;
+  toast(`${choice.label}: ${choice.change}${choice.shapes ? `, ${choice.shapes}` : ''}. Listen, then save it to practice.`);
 }
 
 // ---------- keyboard + lighting
@@ -713,15 +736,17 @@ const fpTs = () => $('fp-ts').value.split('/').map(Number);
 
 async function showFreeplay(recordingId) {
   if (!state.keyList) state.keyList = (await api.get('/progressions')).keys;
+  await loadChallenges();
   if (!recordingId || (riffState.rec && riffState.rec.id === recordingId)) { if (riffState.rec) renderRiff(); return; }
   const rec = await api.get(`/recordings/${recordingId}`);
   $('fp-tempo').value = rec.tempo;
   await readRiffInto(rec, { ts: fpTs(), align: 'bar' });
 }
 
-async function readRiffInto(rec, { ts, align, key }) {
-  $('fp-status').textContent = 'Finding the key, chords and rhythms…';
-  const about = await api.post(`/recordings/${rec.id}/riff`, { timeSignature: ts, align, ...(key ? { key } : {}) });
+async function readRiffInto(rec, { ts, align, key, challenge = null }) {
+  $('fp-status').textContent = challenge ? 'Checking your chords against the challenge…' : 'Finding the key, chords and rhythms…';
+  const about = await api.post(`/recordings/${rec.id}/riff`, { timeSignature: ts, align, ...(key && !challenge ? { key } : {}), ...(challenge ? { challenge: { id: challenge.id, key: challenge.key } } : {}) });
+  if (about.challenge) saveChallengeResult(about.challenge);
   Object.assign(riffState, { rec, about, ts, align });
   $('fp-status').textContent = '';
   renderRiff();
@@ -733,7 +758,7 @@ function renderRiff() {
   const choices = practiceChoices({ tags: [`level-${about.level}`] }, rec.tempo);
   const levelWords = ['', 'steady quarters', 'eighths', 'dotted & syncopated', 'sixteenths & rests'];
   const keys = state.keyList || [about.key];
-  $('fp-result').innerHTML = `<div class="panel riff">
+  $('fp-result').innerHTML = `${about.challenge ? challengeResultHtml(about.challenge) : ''}<div class="panel riff">
     <div class="score">🎸 ${esc(rec.title)}</div>
     <div class="meta">${about.notes} notes · ${secs.toFixed(1)} s · ${about.bars} bar${about.bars === 1 ? '' : 's'} at ${rec.tempo} BPM in ${about.timeSignature.join('/')}</div>
     <dl class="riff-facts">
@@ -751,7 +776,9 @@ function renderRiff() {
     </div></div>`;
   $('fp-play').onclick = guard(() => toggleRiffPlayback());
   $('fp-key').onchange = guard(() => readRiffInto(rec, { ts: riffState.ts, align: riffState.align, key: $('fp-key').value }));
-  $('fp-align').onchange = guard(() => readRiffInto(rec, { ts: riffState.ts, align: $('fp-align').checked ? 'first-note' : 'bar', key: $('fp-key').value }));
+  $('fp-align').onchange = guard(() => readRiffInto(rec, { ts: riffState.ts, align: $('fp-align').checked ? 'first-note' : 'bar', key: $('fp-key').value, challenge: about.challenge ? challenges.list.find((c) => c.id === about.challenge.id) : null }));
+  const again = $('fp-result').querySelector('[data-ch-again]');
+  if (again) again.onclick = () => { startChallenge(again.dataset.chAgain); };
   for (const b of document.querySelectorAll('#fp-result [data-riff]')) b.onclick = guard(() => buildRiffLesson(b.dataset.riff, Number(b.dataset.level), Number(b.dataset.tempo)));
 }
 
@@ -810,7 +837,10 @@ $('fp-record').onclick = guard(async () => {
     tempo, beatsPerBar: ts[0], countInBeats: countIn, totalBeats: undefined, metronome: () => $('fp-metro').checked,
     onBeat: (b, counting) => {
       const t = Math.max(0, (performance.now() - started) / 1000 - (countIn * 60) / tempo);
-      $('fp-status').textContent = counting ? `Count-in… ${Math.ceil(-b)}` : `🎸 Recording your riff · bar ${Math.floor(b / len) + 1} · ${recorder.noteCount()} notes · ${Math.floor(t / 60)}:${String(Math.floor(t % 60)).padStart(2, '0')}. Press Stop when you are done.`;
+      const ch = challenges.active;
+      const barNo = Math.floor(Math.max(0, b) / len);
+      const target = ch ? ` · 🎯 play <b>${esc(ch.chords[barNo % ch.chords.length])}</b> <span class="meta">(next ${esc(ch.chords[(barNo + 1) % ch.chords.length])})</span>` : '';
+      $('fp-status').innerHTML = counting ? `Count-in… ${Math.ceil(-b)}${ch ? ` · first chord: <b>${esc(ch.chords[0])}</b>` : ''}` : `🎸 Recording · bar ${barNo + 1}${target} · ${recorder.noteCount()} notes · ${Math.floor(t / 60)}:${String(Math.floor(t % 60)).padStart(2, '0')}. Press Stop when you are done.`;
     },
     onStop: guard(async ({ events, startedAt }) => {
       btn.textContent = '● Record riff'; btn.classList.remove('on'); focusMode(false);
@@ -821,11 +851,65 @@ $('fp-record').onclick = guard(async () => {
       $('fp-status').textContent = 'Saving your riff…';
       const rec = await api.post('/recordings', { title: `Riff ${new Date().toLocaleString()}`, pieceId: null, tempo, startedAt, events });
       history.replaceState(null, '', `#freeplay/${rec.id}`);
-      await readRiffInto(rec, { ts, align: metro ? 'bar' : 'first-note' });
-      toast('Riff saved. Build a lesson from it below.');
+      await readRiffInto(rec, { ts, align: metro ? 'bar' : 'first-note', challenge: challenges.active });
+      toast(challenges.active ? 'Riff saved and checked against the challenge.' : 'Riff saved. Build a lesson from it below.');
     }),
   });
 });
+
+// ---------- freeplay challenges: common progressions to riff on
+const challenges = { list: [], active: null, key: localStorage.getItem('fp-ch-key') || 'C' };
+const bestKey = (id, key) => `${id}@${key}`;
+const loadBest = () => { try { return JSON.parse(localStorage.getItem('fp-ch-best') || '{}'); } catch { return {}; } };
+function saveChallengeResult(r) {
+  const best = loadBest();
+  const k = bestKey(r.id, r.key);
+  const prev = best[k];
+  const score = r.passed ? 1 : r.matched / Math.max(1, Math.max(r.total, r.expected.length));
+  if (!prev || score > prev.score) best[k] = { score, passed: r.passed, matched: r.matched, total: r.total, at: new Date().toISOString() };
+  localStorage.setItem('fp-ch-best', JSON.stringify(best));
+  renderChallengeCards();
+}
+async function loadChallenges() {
+  if (!$('fp-ch-key').options.length) {
+    $('fp-ch-key').innerHTML = (state.keyList || ['C']).map((k) => `<option${k === challenges.key ? ' selected' : ''}>${esc(k)}</option>`).join('');
+    $('fp-ch-key').onchange = guard(async () => { challenges.key = $('fp-ch-key').value; localStorage.setItem('fp-ch-key', challenges.key); challenges.active = null; renderActiveChallenge(); await loadChallenges(); });
+  }
+  challenges.list = (await api.get(`/challenges?key=${encodeURIComponent(challenges.key)}`)).items;
+  renderChallengeCards();
+}
+function renderChallengeCards() {
+  const best = loadBest();
+  $('fp-cards').innerHTML = challenges.list.map((c) => {
+    const b = best[bestKey(c.id, c.key)];
+    const result = b ? (b.passed ? '<span class="ch-done">✓ Passed</span>' : `<span class="meta">best ${b.matched}/${Math.max(b.total, c.chords.length)} bars</span>`) : '';
+    return `<div class="card ch-card${challenges.active && challenges.active.id === c.id ? ' active' : ''}${b && b.passed ? ' passed' : ''}">
+      <div class="ch-head"><strong>${esc(c.name)}</strong><span class="stars" title="Difficulty ${c.level} of 4">${'★'.repeat(c.level)}${'☆'.repeat(4 - c.level)}</span></div>
+      <div class="ch-chords">${c.chords.map((x) => `<span class="chip"><b>${esc(x)}</b></span>`).join('<span class="arrow">→</span>')}</div>
+      <div class="meta">${esc(c.why)}</div>
+      <div class="meta">💡 ${esc(c.tip)}</div>
+      <div class="actions"><button class="small primary" data-ch="${esc(c.id)}">🎯 Try it</button> ${result}</div></div>`;
+  }).join('');
+  for (const btn of $('fp-cards').querySelectorAll('[data-ch]')) btn.onclick = () => startChallenge(btn.dataset.ch);
+}
+function startChallenge(id) {
+  challenges.active = challenges.list.find((c) => c.id === id) || null;
+  if (challenges.active && !$('fp-metro').checked) $('fp-metro').checked = true; // bars line up with the click
+  renderActiveChallenge(); renderChallengeCards();
+  window.scrollTo({ top: 0, behavior: 'smooth' });
+}
+function renderActiveChallenge() {
+  const c = challenges.active;
+  $('fp-challenge-active').innerHTML = c ? `<div class="panel ch-active"><div>🎯 <b>Challenge: ${esc(c.name)}</b> in ${esc(c.key)}. Play ${c.chords.map((x) => `<b>${esc(x)}</b>`).join(' → ')}, one chord per bar, starting on the first beat after the count-in. Repeat it as often as you like.</div>
+    <div class="meta">💡 ${esc(c.tip)} Then press <b>● Record riff</b>.</div><button class="small" id="fp-ch-leave">✕ Leave challenge</button></div>` : '';
+  if (c) $('fp-ch-leave').onclick = () => { challenges.active = null; renderActiveChallenge(); renderChallengeCards(); };
+}
+function challengeResultHtml(r) {
+  return `<div class="panel ch-result ${r.passed ? 'ok' : ''}"><div class="score">${r.passed ? '🏆 Challenge passed!' : '🎯 Not yet'}</div>
+    <div>${esc(r.message)}</div>
+    <div class="ch-bars">${r.bars.map((b) => `<span class="chip ${b.ok ? 'good' : 'bad'}" title="Bar ${b.bar}: expected ${esc(b.expected)}, heard ${esc(b.heard || 'nothing')}"><small>bar ${b.bar}</small> ${esc(b.heard || '–')}${b.ok ? ' ✓' : ` <small>→ ${esc(b.expected)}</small>`}</span>`).join(' ')}</div>
+    <div class="actions"><button class="small primary" data-ch-again="${esc(r.id)}">↻ Try again</button></div></div>`;
+}
 
 // ---------- recordings
 async function showRecordings() {

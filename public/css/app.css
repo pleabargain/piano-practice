@@ -184,3 +184,21 @@ body.focus-mode #fp-result, body.focus-mode #view-freeplay .hint, body.focus-mod
 body.focus-mode #view-practice .controls > :not(#pr-record):not(:has(#pr-metro)),
 body.focus-mode #view-freeplay .controls > :not(#fp-record):not(:has(#fp-metro)) { display:none !important; }
 body.focus-mode .controls { padding:.4rem .7rem; }
+.transpose { display:inline-flex; gap:.35rem; align-items:center; font-size:.92em; margin-left:.4rem; }
+.inv-summary { margin:.5rem 0; }
+.chip.inv { background:#dbeafe; color:#1e40af; }
+#fp-cards { display:grid; grid-template-columns:repeat(auto-fill, minmax(260px, 1fr)); gap:.8rem; margin-top:.7rem; }
+.ch-card { display:flex; flex-direction:column; gap:.35rem; }
+.ch-card.active { outline:2px solid #2f5d8a; }
+.ch-card.passed { border-color:#86efac; }
+.ch-head { display:flex; justify-content:space-between; gap:.5rem; align-items:baseline; }
+.stars { color:#d4a600; letter-spacing:1px; white-space:nowrap; }
+.ch-chords { display:flex; flex-wrap:wrap; gap:.25rem; align-items:center; }
+.ch-chords .arrow { color:#9ca3af; font-size:.85em; }
+.ch-done { color:#1f9d55; font-weight:600; }
+.ch-active { background:#eff6ff; border-color:#bfdbfe; display:grid; gap:.3rem; }
+.ch-result.ok { background:#f0fdf4; border-color:#86efac; }
+.ch-bars { display:flex; flex-wrap:wrap; gap:.25rem; margin:.5rem 0; }
+.chip.good { background:#dcfce7; color:#166534; }
+body.focus-mode #fp-challenges, body.focus-mode #fp-challenge-active { display:none !important; }
+.ch-active button { justify-self:start; }

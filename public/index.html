@@ -95,8 +95,14 @@
         <button id="fp-record" class="rec big" title="Record anything you like. Press again to stop.">● Record riff</button>
       </div>
       <p class="hint">🎸 Riff freely: no sheet music, no score. Press <b>● Record riff</b>, play, and press <b>■ Stop</b>. The app finds the key, the chord in each bar and your rhythms, then you can turn the riff into a lesson.</p>
+      <div id="fp-challenge-active" aria-live="polite"></div>
       <div id="fp-status" class="status" aria-live="polite"></div>
       <div id="fp-result"></div>
+      <div class="panel" id="fp-challenges">
+        <div class="bar"><div><strong>🎯 Challenges: chord progressions to try</strong><div class="meta">Pick one, press ● Record riff and play one chord per bar. Riff any way you like: arpeggios, rhythms, melody on top. The app checks the chord in every bar.</div></div>
+          <label>Key <select id="fp-ch-key" aria-label="Challenge key"></select></label></div>
+        <div id="fp-cards" class="cards"></div>
+      </div>
     </section>
 
     <section id="view-recordings" hidden>

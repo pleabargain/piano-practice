@@ -23,6 +23,11 @@ export function validatePiece(input) {
 
   out.key = input.key ?? 'C';
   if (!KEYS[out.key]) p.bad('key', `${show(out.key)} is not supported. Use one of: ${Object.keys(KEYS).join(', ')}.`);
+  // key is the key signature (a major key); mode says whether the music is in that major key or its relative minor
+  if (input.mode !== undefined && input.mode !== null) {
+    if (input.mode !== 'major' && input.mode !== 'minor') p.bad('mode', `must be "major" or "minor" (got ${show(input.mode)}). key is the key signature; mode "minor" means its relative minor (key "C", mode "minor" = A minor).`);
+    else out.mode = input.mode;
+  }
 
   out.timeSignature = input.timeSignature ?? [4, 4];
   const tsOk = Array.isArray(out.timeSignature) && TIME_SIGNATURES.some((t) => t[0] === out.timeSignature[0] && t[1] === out.timeSignature[1]);

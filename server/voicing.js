@@ -35,6 +35,26 @@ function octaveWords(written, played) {
  * off: bars before the section (reported bar numbers are for the full piece)
  * Returns { chords: [...rows], summary, feedback: [strings] }
  */
+// The right-hand shape and left-hand octave a player used for each chord, from chordReport rows:
+// { shapes: { C: [60, 64, 67], ... } (most-played complete shape per chord), bassShift: semitones (multiple of 12) }
+export function playedShapes(rows) {
+  const tally = new Map();
+  const bassMoves = [];
+  for (const r of rows) {
+    for (const n of r.notes) if (n.hand === 'bass' && n.played !== null && n.result !== 'wrong') bassMoves.push(n.played - n.written);
+    if (!r.symbol || !r.played.inversion) continue;
+    const pitches = r.notes.filter((n) => n.hand === 'treble' && n.played !== null).map((n) => n.played).sort((a, b) => a - b);
+    const k = `${r.symbol}|${pitches.join(',')}`;
+    const t = tally.get(k) || { symbol: r.symbol, pitches, count: 0 };
+    t.count++; tally.set(k, t);
+  }
+  const shapes = {};
+  for (const t of [...tally.values()].sort((a, b) => b.count - a.count)) if (!shapes[t.symbol]) shapes[t.symbol] = t.pitches;
+  const sorted = bassMoves.sort((a, b) => a - b);
+  const median = sorted.length ? sorted[Math.floor(sorted.length / 2)] : 0;
+  return { shapes, bassShift: Math.round(median / 12) * 12 };
+}
+
 export function chordReport(piece, results, extras, chordAt, off = 0) {
   const key = piece.key;
   const groups = new Map();
@@ -89,6 +109,20 @@ export function chordReport(piece, results, extras, chordAt, off = 0) {
     extra: rows.flatMap((r) => r.extra).length,
   };
 
+  // per chord: the inversion you played most, against the written one
+  const bySymbol = new Map();
+  for (const r of rows) {
+    if (!r.symbol || !r.played.inversion) continue;
+    if (!bySymbol.has(r.symbol)) bySymbol.set(r.symbol, { symbol: r.symbol, written: r.written.inversion, counts: new Map(), keys: new Map() });
+    const e = bySymbol.get(r.symbol);
+    e.counts.set(r.played.inversion, (e.counts.get(r.played.inversion) || 0) + 1);
+    e.keys.set(r.played.inversion, r.played.treble);
+  }
+  summary.inversions = [...bySymbol.values()].map((e) => {
+    const [played, count] = [...e.counts].sort((a, b) => b[1] - a[1])[0];
+    return { symbol: e.symbol, played, keys: e.keys.get(played), count, written: e.written, matches: played === e.written };
+  });
+
   const where = (list) => {
     const bars = [...new Set(list.map((r) => r.bar))];
     return `${bars.length > 1 ? 'bars' : 'bar'} ${bars.length > 1 ? `${bars.slice(0, -1).join(', ')} and ${bars[bars.length - 1]}` : bars[0]}`;
@@ -96,6 +130,7 @@ export function chordReport(piece, results, extras, chordAt, off = 0) {
   const feedback = [];
   if (rows.length) {
     if (summary.wrongKeys === 0 && summary.missed === 0) feedback.push('Right keys: every note you played belongs to the written chord.');
+    if (summary.inversions.length) feedback.push(`Inversions you played: ${summary.inversions.map((i) => `${i.symbol} ${i.played} (${i.keys.join('-')})${i.matches ? ', as written' : ''}`).join('; ')}.`);
     const wrongRows = rows.filter((r) => r.notes.some((n) => n.result === 'wrong') || r.extra.some((e) => !e.inChord));
     if (wrongRows.length) {
       const r = wrongRows[0];
