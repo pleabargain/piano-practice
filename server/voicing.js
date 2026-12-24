@@ -1,14 +1,14 @@
 // "Chords you played": for every moment where the music starts a chord (or a note), compare the
 // keys that were written with the keys that were played. Names the inversion of each, and flags
 // wrong keys (a different note name), wrong octaves (right note name, different key) and misses.
-import { parseChord } from './theory.js';
+import { parseChord, chordShapes } from './theory.js';
 import { pcName } from '../public/js/playalong.js';
 
 const INVERSIONS = ['root position', '1st inversion', '2nd inversion', '3rd inversion'];
 
 export const noteLabel = (p, key) => `${pcName(p % 12, key)}${Math.floor(p / 12) - 1}`;
 
-function chordTones(symbol) {
+export function chordTones(symbol) {
   try { const { rootPc, intervals } = parseChord(symbol); return intervals.map((i) => (rootPc + i) % 12); } catch { return null; }
 }
 
@@ -154,4 +154,38 @@ export function chordReport(piece, results, extras, chordAt, off = 0) {
     }
   }
   return { chords: rows, summary, feedback };
+}
+
+/**
+ * The chord shapes a generated piece should use. played: { shapes: {C: [60, 64, 67]}, bass: {C: 48}, bassShift }.
+ * mode 'as-played': your shapes and left-hand notes; 'other-inversions': the same chords in the
+ * inversions you did not use, near where you played them; 'auto': the generator's own voicing.
+ * Returns { opts (for generatePiece), describe(chords, key) -> meta.voicing }.
+ */
+export function shapePlan(mode, chords, played = { shapes: {}, bass: {}, bassShift: 0 }) {
+  const opts = {};
+  if (mode === 'as-played') {
+    opts.shapes = Object.fromEntries(Object.entries(played.shapes).map(([sym, p]) => [sym, [p]]));
+    if (played.bass && Object.keys(played.bass).length) opts.bassRoots = played.bass;
+    if (played.bassShift) opts.bassShift = played.bassShift;
+  } else if (mode === 'other-inversions') {
+    opts.shapes = {};
+    for (const sym of new Set(chords)) {
+      const mine = played.shapes[sym];
+      const center = mine ? mine.reduce((x, y) => x + y, 0) / mine.length : 64;
+      const skip = mine ? inversionOf(mine, sym) : null;
+      const all = chordShapes(sym, center);
+      const others = all.filter((sh) => INVERSIONS[sh.inversion] !== skip);
+      opts.shapes[sym] = (others.length ? others : all).map((sh) => sh.pitches);
+    }
+    if (played.bass && Object.keys(played.bass).length) opts.bassRoots = played.bass;
+    if (played.bassShift) opts.bassShift = played.bassShift;
+  }
+  const describe = (list, key) => ({
+    mode,
+    ...(opts.shapes ? { shapes: Object.fromEntries(Object.entries(opts.shapes).filter(([sym]) => list.includes(sym)).map(([sym, ps]) => [sym, ps.map((p) => `${inversionOf(p, sym) || 'shape'} (${p.map((x) => noteLabel(x, key)).join('-')})`)])) } : {}),
+    ...(opts.bassRoots ? { bass: Object.fromEntries(Object.entries(opts.bassRoots).filter(([sym]) => list.includes(sym)).map(([sym, p]) => [sym, noteLabel(p, key)])) } : {}),
+    ...(opts.bassShift ? { bassShift: opts.bassShift } : {}),
+  });
+  return { opts, describe };
 }

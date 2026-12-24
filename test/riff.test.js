@@ -99,3 +99,56 @@ test('a riff with F natural and Am-G-F-G chords is in C (heard as A minor), not 
   assert.equal(r.key, 'C');
   assert.equal(r.mode.name, 'A minor');
 });
+
+// block chords on every beat, like a riff played to the click: LH root, RH triad
+const BLOCK = { C: [48, [60, 64, 67]], G: [43, [59, 62, 67]], Am: [45, [60, 64, 69]], F: [41, [60, 65, 69]] };
+function blockEvents(chords, { lhOctave = 0 } = {}) {
+  const ev = [];
+  chords.forEach((sym, b) => {
+    const [lh, rh] = BLOCK[sym];
+    for (let beat = 0; beat < 4; beat++) {
+      const t = b * 2000 + beat * 500;
+      for (const note of [lh + lhOctave, ...rh]) ev.push({ note, velocity: 80, onMs: t, offMs: t + 400 });
+    }
+  });
+  return ev;
+}
+
+test('each bar reports the right-hand shape with its inversion and octave, and the left-hand key', () => {
+  const r = readRiff(rec(blockEvents(['C', 'G', 'Am', 'F'])), { key: 'C' });
+  const v = r.voicings.map((x) => `${x.chord}: ${x.trebleNames.join('-')} ${x.inversion} | ${x.bassNames.join('-')} ${x.bassRole}`);
+  assert.deepEqual(v, [
+    'C: C4-E4-G4 root position | C3 root',
+    'G: B3-D4-G4 1st inversion | G2 root',
+    'Am: C4-E4-A4 1st inversion | A2 root',
+    'F: C4-F4-A4 2nd inversion | F2 root',
+  ]);
+  assert.deepEqual(r.shapes.map((s) => s.symbol), ['C', 'G', 'Am', 'F']);
+  assert.deepEqual(r.shapes[0].bars, [1]);
+});
+
+test('a chord changed a beat early, doubled in octaves, does not take over the bar', () => {
+  // bar 3: Am on beats 1-3, then F3 + F4 (doubled) on beat 4, and bar 4's F struck a 16th early
+  const ev = blockEvents(['C', 'G', 'Am', 'F']).filter((e) => !(e.onMs === 5500));
+  for (const note of [53, 60, 65, 69]) ev.push({ note, velocity: 80, onMs: 5450, offMs: 5900 });
+  for (const e of ev) if (e.onMs === 6000) { e.onMs = 5900; }
+  const r = readRiff(rec(ev), { key: 'C' });
+  assert.deepEqual(r.chords, ['C', 'G', 'Am', 'F']);
+});
+
+test('lessons from a riff use your shapes and left-hand keys, or the other inversions', () => {
+  const r = readRiff(rec(blockEvents(['C', 'G', 'Am', 'F', 'C', 'G', 'Am', 'F'], { lhOctave: -12 })), { key: 'C' });
+  const first = (m, hand) => m[hand].find((e) => e.pitches.length).pitches;
+  const easy = riffLesson(r, { difficulty: 1, seed: 4, bars: 8 });
+  const want = { C: [[60, 64, 67], 36], G: [[59, 62, 67], 31], Am: [[60, 64, 69], 33], F: [[60, 65, 69], 29] };
+  easy.piece.measures.forEach((m, i) => {
+    const sym = easy.piece.chords.filter((c) => c.bar <= i + 1).pop().symbol;
+    assert.deepEqual(first(m, 'treble'), want[sym][0], `bar ${i + 1} ${sym} right hand`);
+    assert.equal(first(m, 'bass')[0], want[sym][1], `bar ${i + 1} ${sym} left hand where you played it`);
+  });
+  assert.deepEqual(easy.meta.voicing.bass, { C: 'C2', G: 'G1', Am: 'A1', F: 'F1' });
+  const hard = riffLesson(r, { difficulty: 2, seed: 4, bars: 8, voicing: 'other-inversions' });
+  assert.ok(hard.meta.voicing.shapes.C.every((x) => !x.startsWith('root position')));
+  assert.ok(hard.meta.voicing.shapes.G.every((x) => !x.startsWith('1st inversion')));
+  validatePiece(easy.piece); validatePiece(hard.piece);
+});

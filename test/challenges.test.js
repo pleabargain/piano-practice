@@ -46,3 +46,19 @@ test('API: challenges list, and a riff checked against one', async (t) => {
   assert.equal(no.body.challenge.passed, false);
   assert.ok(no.body.challenge.bars.some((b) => !b.ok));
 });
+
+test('API: challenge bars carry the voicing of each bar', async (t) => {
+  const app = await startApp();
+  t.after(app.close);
+  const events = [[48, [60, 64, 67]], [43, [59, 62, 67]], [45, [64, 69, 72]], [41, [60, 65, 69]]]
+    .flatMap(([b, tri], i) => [b, ...tri].map((note) => ({ note, velocity: 80, onMs: i * 2000, offMs: i * 2000 + 1900 })));
+  const r = await app.call('POST', '/recordings', { title: 'Riff', tempo: 120, events });
+  const res = await app.call('POST', `/recordings/${r.body.id}/riff`, { challenge: { id: 'pop', key: 'A' } });
+  assert.equal(res.body.challenge.key, 'A');
+  assert.equal(res.body.challenge.passed, false);
+  const ok = await app.call('POST', `/recordings/${r.body.id}/riff`, { challenge: { id: 'pop', key: 'C' } });
+  const v = ok.body.challenge.bars[2].voicing;
+  assert.deepEqual([v.trebleNames, v.inversion, v.bassNames], [['E4', 'A4', 'C5'], '2nd inversion', ['A2']]);
+  const bad = await app.call('POST', `/recordings/${r.body.id}/riff`, { mode: 'lesson', voicing: 'sideways' });
+  assert.equal(bad.status, 400);
+});

@@ -8,8 +8,8 @@ import { Router, send, sendError } from './router.js';
 import { Collection } from './store.js';
 import { validatePiece, validateRecording } from './validate.js';
 import { analyze } from './analyze.js';
-import { generatePiece, validateGenerateParams, chordShapes } from './generate.js';
-import { playedShapes, inversionOf, noteLabel } from './voicing.js';
+import { generatePiece, validateGenerateParams } from './generate.js';
+import { playedShapes, shapePlan } from './voicing.js';
 import { recordingToPiece } from './convert.js';
 import { readRiff, riffLesson } from './riff.js';
 import { listChallenges, getChallenge, checkChallenge } from './challenges.js';
@@ -236,13 +236,18 @@ export function createApp({ dataDir = path.join(ROOT, 'data'), seed = true } = {
     const challenge = b.challenge !== undefined && b.challenge !== null ? getChallenge(b.challenge.id, b.challenge.key || b.key || 'C') : null;
     const riff = readRiff(rec, { timeSignature: ts, key: challenge ? challenge.key : b.key, align: b.align, title: b.title });
     const { piece: notated, ...about } = riff;
-    if (challenge) about.challenge = checkChallenge(riff.chords, challenge);
+    if (challenge) {
+      about.challenge = checkChallenge(riff.chords, challenge);
+      about.challenge.bars.forEach((b, i) => { b.voicing = riff.voicings[i]; });
+    }
     if (mode === 'read') return { body: about };
     if (mode === 'notate') {
       const piece = validatePiece(notated);
       return flag(query, 'save') ? { status: 201, body: { piece: pieces.create(piece), riff: about, saved: true } } : { body: { piece, riff: about, saved: false } };
     }
-    const { piece, meta } = riffLesson(riff, { difficulty: b.difficulty, bars: b.bars, tempo: b.tempo ?? rec.tempo, seed: b.seed });
+    const riffVoicing = b.voicing ?? 'as-played';
+    if (!['auto', 'as-played', 'other-inversions'].includes(riffVoicing)) throw new ApiError(400, 'validation_failed', `voicing must be "as-played", "other-inversions" or "auto" (got ${show(b.voicing)}).`, { hint: 'as-played: your chord shapes and octaves; other-inversions: the inversions you did not play; auto: smooth voice leading.', details: [{ field: 'voicing', problem: `got ${show(b.voicing)}` }] });
+    const { piece, meta } = riffLesson(riff, { difficulty: b.difficulty, bars: b.bars, tempo: b.tempo ?? rec.tempo, seed: b.seed, voicing: riffVoicing });
     const valid = validatePiece(piece);
     return flag(query, 'save') ? { status: 201, body: { piece: pieces.create(valid), meta, riff: about, saved: true } } : { body: { piece: valid, meta, riff: about, saved: false } };
   });
@@ -267,27 +272,9 @@ export function createApp({ dataDir = path.join(ROOT, 'data'), seed = true } = {
       if (a.voicing) played = playedShapes(a.voicing.chords);
     }
     // chord shapes: the player's own (easier), or the other inversions of the same chords (harder)
-    const opts = {};
-    if (voicing === 'as-played') {
-      opts.shapes = Object.fromEntries(Object.entries(played.shapes).map(([sym, p]) => [sym, [p]]));
-      opts.bassShift = played.bassShift;
-    } else if (voicing === 'other-inversions') {
-      opts.shapes = {};
-      for (const sym of new Set(params.chords)) {
-        const mine = played.shapes[sym];
-        const center = mine ? mine.reduce((x, y) => x + y, 0) / mine.length : 64;
-        const skip = mine ? inversionOf(mine, sym) : null;
-        const all = chordShapes(sym, center);
-        const others = all.filter((sh) => ['root position', '1st inversion', '2nd inversion', '3rd inversion'][sh.inversion] !== skip);
-        opts.shapes[sym] = (others.length ? others : all).map((sh) => sh.pitches);
-      }
-    }
-    const { piece, meta } = generatePiece(params, weak, opts);
-    meta.voicing = {
-      mode: voicing,
-      ...(opts.shapes ? { shapes: Object.fromEntries(Object.entries(opts.shapes).filter(([sym]) => params.chords.includes(sym)).map(([sym, list]) => [sym, list.map((p) => `${inversionOf(p, sym) || 'shape'} (${p.map((x) => noteLabel(x, params.key)).join('-')})`)])) } : {}),
-      ...(opts.bassShift ? { bassShift: opts.bassShift } : {}),
-    };
+    const plan = shapePlan(voicing, params.chords, played);
+    const { piece, meta } = generatePiece(params, weak, plan.opts);
+    meta.voicing = plan.describe(params.chords, params.key);
     const valid = validatePiece(piece);
     if (flag(query, 'save')) return { status: 201, body: { piece: pieces.create(valid), meta, saved: true } };
     return { body: { piece: valid, meta, saved: false } };

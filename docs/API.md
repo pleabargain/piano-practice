@@ -92,6 +92,8 @@ A piece's `key` is its key signature, one of `C G D A E B F# F Bb Eb Ab Db`; opt
 
 `challenge`: `{ "id": "pop", "key": "C" }` checks the riff against a challenge from `GET /challenges` and adds `challenge: { expected, bars: [{bar, expected, heard, ok}], matched, total, passed, message }`. The key is fixed to the challenge's; chords match by root and major/minor (a C triad counts for C7). It passes when one full time through the progression, counted from bar 1, is right.
 
+Every riff reading also returns `voicings` (one per bar: `{ bar, chord, treble, trebleNames, bass, bassNames, inversion, bassRole, other, strikes, sameShape }`, the shape struck most often in the bar; the left hand is the lowest key of a chord of 4+ keys or one a 4th or more below the rest) and `shapes` (each distinct shape per chord with the `bars` it was used in, most used first). Challenge `bars` carry the bar's `voicing`. `mode: "lesson"` takes `voicing`: `as-played` (default: your most used shape and left-hand key per chord), `other-inversions` or `auto`.
+
 `align`: `bar` (default) keeps the riff's position in the bar, for riffs played to the metronome; `first-note` makes the first note beat 1 of bar 1. Leading silence is dropped either way. `?save=true` also stores the piece in the library (201). An empty riff gives `422 recording_empty`.
 
 ### Analysis

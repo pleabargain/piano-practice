@@ -123,7 +123,12 @@ export function generatePiece(params, weakFigures = [], opts = {}) {
     center = voicing.mean;
     const base = bassNotes(symbol);
     const shift = (p) => { const q = p + bassShift; return q < 28 || q > 64 ? p : q; };
-    const root = shift(base.root), fifth = shift(base.fifth);
+    let root = shift(base.root), fifth = shift(base.fifth);
+    // opts.bassRoots: the left-hand key to use for a chord's root (where the player put it)
+    if (opts.bassRoots && opts.bassRoots[symbol] !== undefined) {
+      root = opts.bassRoots[symbol];
+      fifth = root + 7 <= 64 ? root + 7 : root - 5;
+    }
 
     // avoid repeating the exact same pattern twice in a row when there is a choice
     let entry = pick(trebleBank, trebleWeights, rand);

@@ -6,6 +6,7 @@ import { KEYS, SHARP_NAMES, FLAT_NAMES } from './theory.js';
 import { barLength, figureOf } from './rhythm.js';
 import { recordingToPiece } from './convert.js';
 import { generatePiece, validateGenerateParams } from './generate.js';
+import { inversionOf, noteLabel, chordTones, shapePlan } from './voicing.js';
 import { keyMode, diatonicChords, chordId } from '../public/js/keyinfo.js';
 export { keyMode };
 
@@ -67,14 +68,56 @@ export function detectKey(events, chords = []) {
 
 
 
+// How long each note name sounds in a bar, counting a name once however many octaves double it
+// (F3 + F4 together must not outweigh A + C + E).
+function pcTime(events, fromMs, toMs) {
+  const spans = Array.from({ length: 12 }, () => []);
+  for (const e of events) {
+    const a = Math.max(fromMs, e.onMs), b = Math.min(toMs, Math.max(e.offMs, e.onMs + 1));
+    if (b > a) spans[e.note % 12].push([a, b]);
+  }
+  return spans.map((list) => {
+    list.sort((x, y) => x[0] - y[0]);
+    let sum = 0, end = -Infinity;
+    for (const [a, b] of list) { if (b > end) { sum += b - Math.max(a, end); end = b; } }
+    return sum;
+  });
+}
+
+// Notes struck together (within 120 ms) form one chord. Each: { onMs, pitches (low to high), lh, rh }.
+// The left hand is the lowest key when it stands apart: in a chord of 4 or more keys, or when the
+// next key up is at least a 4th higher. A second bass key an octave above it joins the left hand in
+// a chord of 5 or more keys.
+export function strikes(events, fromMs, toMs) {
+  const evs = events.filter((e) => e.onMs >= fromMs && e.onMs < toMs).sort((a, b) => a.onMs - b.onMs);
+  const out = [];
+  for (const e of evs) {
+    const last = out[out.length - 1];
+    if (last && e.onMs - last.onMs <= 120) { if (!last.pitches.includes(e.note)) last.pitches.push(e.note); last.offMs = Math.max(last.offMs, e.offMs); } else out.push({ onMs: e.onMs, offMs: e.offMs, pitches: [e.note] });
+  }
+  for (const c of out) {
+    const ps = c.pitches.sort((a, b) => a - b);
+    let lhCount = 0;
+    if (ps.length >= 4 || (ps.length >= 2 && ps[1] - ps[0] >= 5)) lhCount = ps.length >= 5 && ps[1] - ps[0] === 12 ? 2 : 1;
+    else if (ps[ps.length - 1] < 60) lhCount = ps.length;
+    c.lh = ps.slice(0, lhCount);
+    c.rh = ps.slice(lhCount);
+  }
+  return out;
+}
+
 // The chord that best explains a bar: its notes should sound long, other notes little, and the
-// lowest note is a strong hint for the root. Chords that belong to the key win ties.
-export function detectChord(events, fromMs, toMs, key) {
-  const inBar = events.filter((e) => e.onMs < toMs && e.offMs > fromMs);
+// left hand's main note is a strong hint for the root. Chords that belong to the key win ties.
+// earlyMs: a chord struck this much before the bar line belongs to the bar (players anticipate).
+export function detectChord(events, fromMs, toMs, key, earlyMs = 0) {
+  const inBar = events.filter((e) => e.onMs < toMs - earlyMs && e.offMs > fromMs - earlyMs);
   if (!inBar.length) return null;
-  const w = pcWeights(inBar, fromMs, toMs);
+  const w = pcTime(inBar, fromMs - earlyMs, toMs - earlyMs);
   const total = w.reduce((a, b) => a + b, 0) || 1;
-  const bassPc = inBar.reduce((lo, e) => (e.note < lo.note ? e : lo)).note % 12;
+  // the bass: the left-hand note name that sounds longest (not just the lowest key in the bar)
+  const lhTime = new Array(12).fill(0);
+  for (const c of strikes(events, fromMs - earlyMs, toMs - earlyMs)) for (const p of (c.lh.length ? c.lh : [c.pitches[0]])) lhTime[p % 12] += c.offMs - c.onMs;
+  const bassPc = lhTime.indexOf(Math.max(...lhTime));
   const keyPc = KEYS[key].pc;
   const diatonic = new Set([0, 2, 4, 5, 7, 9, 11].map((i) => (keyPc + i) % 12));
   let best = null;
@@ -100,6 +143,56 @@ export function riffLevel(piece) {
   return 1;
 }
 
+const ROLES = ['root', '3rd', '5th', '7th'];
+const shapeKey = (v) => `${v.treble.join(',')}|${v.bass.join(',')}`;
+
+// How a bar's chord was voiced: the shape struck most often. Returns
+// { bar, chord, treble: [pitches], trebleNames, bass, bassNames, inversion (of the right hand),
+//   bassRole ('root' | '3rd' | ... of the lowest key), other: [non-chord keys], strikes, sameShape }
+export function barVoicing(events, fromMs, toMs, symbol, key, bar, earlyMs = 0) {
+  const tones = chordTones(symbol) || [];
+  const tally = new Map();
+  const list = strikes(events, fromMs - earlyMs, toMs - earlyMs);
+  const other = new Set();
+  for (const c of list) {
+    const treble = c.rh.filter((p) => tones.includes(p % 12));
+    const bass = c.lh.filter((p) => tones.includes(p % 12));
+    for (const p of c.pitches) if (!tones.includes(p % 12)) other.add(p);
+    if (!treble.length && !bass.length) continue;
+    const v = { treble, bass };
+    const k = shapeKey(v);
+    const t = tally.get(k) || { ...v, count: 0, time: 0 };
+    t.count++; t.time += c.offMs - c.onMs;
+    tally.set(k, t);
+  }
+  const best = [...tally.values()].sort((a, b) => b.count - a.count || b.time - a.time || b.treble.length - a.treble.length)[0];
+  if (!best) return { bar, chord: symbol, treble: [], trebleNames: [], bass: [], bassNames: [], inversion: null, bassRole: null, other: [...other].sort((a, b) => a - b).map((p) => noteLabel(p, key)), strikes: list.length, sameShape: 0 };
+  const lowest = best.bass[0] ?? best.treble[0];
+  return {
+    bar, chord: symbol,
+    treble: best.treble, trebleNames: best.treble.map((p) => noteLabel(p, key)),
+    bass: best.bass, bassNames: best.bass.map((p) => noteLabel(p, key)),
+    inversion: best.treble.length >= 2 ? inversionOf(best.treble, symbol) : null,
+    bassRole: lowest === undefined ? null : ROLES[tones.indexOf(lowest % 12)] || null,
+    other: [...other].sort((a, b) => a - b).map((p) => noteLabel(p, key)),
+    strikes: list.length, sameShape: best.count,
+  };
+}
+
+// The different shapes used for each chord across the riff, most used first:
+// [{ symbol, inversion, treble, trebleNames, bass, bassNames, bassRole, bars: [bar numbers] }]
+export function riffShapes(voicings) {
+  const map = new Map();
+  for (const v of voicings) {
+    if (!v.treble.length && !v.bass.length) continue;
+    const k = `${v.chord}|${shapeKey(v)}`;
+    if (!map.has(k)) map.set(k, { symbol: v.chord, inversion: v.inversion, treble: v.treble, trebleNames: v.trebleNames, bass: v.bass, bassNames: v.bassNames, bassRole: v.bassRole, bars: [] });
+    map.get(k).bars.push(v.bar);
+  }
+  const order = [...new Set(voicings.map((v) => v.chord))];
+  return [...map.values()].sort((a, b) => order.indexOf(a.symbol) - order.indexOf(b.symbol) || b.bars.length - a.bars.length);
+}
+
 /**
  * What is in a riff. rec: { tempo, events }. Returns
  * { key, timeSignature, bars, chords: [one symbol per bar], level, figures: [{figure, count}], notes, piece }
@@ -118,9 +211,10 @@ export function readRiff(rec, { timeSignature = [4, 4], key, align = 'bar', titl
   const barMs = beatMs * len;
   const lastOn = Math.max(...events.map((e) => e.onMs));
   const barCount = Math.max(1, Math.ceil((lastOn / beatMs + 0.5) / len));
+  const early = beatMs * 0.25; // a chord a 16th early still belongs to the next bar
   const chordsIn = (k) => {
     const out = [];
-    for (let b = 0; b < barCount; b++) out.push(detectChord(events, b * barMs, (b + 1) * barMs, k) || out[out.length - 1] || null);
+    for (let b = 0; b < barCount; b++) out.push(detectChord(events, b * barMs, (b + 1) * barMs, k, early) || out[out.length - 1] || null);
     return out;
   };
   // the notes suggest a key, the chords then confirm or correct it
@@ -145,14 +239,17 @@ export function readRiff(rec, { timeSignature = [4, 4], key, align = 'bar', titl
     figMap.set(f, (figMap.get(f) || 0) + 1);
   }
   const figures = [...figMap].map(([figure, count]) => ({ figure, count })).sort((a, b) => b.count - a.count);
-  return { key: k, mode: keyMode(k, perBar), timeSignature, bars: piece.measures.length, chords: perBar, level: riffLevel(piece), figures, notes: rec.events.length, piece };
+  const voicings = perBar.map((sym, i) => barVoicing(events, i * barMs, (i + 1) * barMs, sym, k, i + 1, early));
+  return { key: k, mode: keyMode(k, perBar), timeSignature, bars: piece.measures.length, chords: perBar, voicings, shapes: riffShapes(voicings), level: riffLevel(piece), figures, notes: rec.events.length, piece };
 }
 
 /**
  * A new practice piece on the riff's chords, at a rhythm level, that favours the riff's rhythms.
  * bars: length of the lesson (default: the riff's length, at least 4, at most 16).
  */
-export function riffLesson(riff, { difficulty, bars, tempo, seed, title } = {}) {
+// voicing: 'as-played' (default: each chord in the shape and octaves you used most), 'other-inversions'
+// (the same chords in the inversions you did not use) or 'auto'.
+export function riffLesson(riff, { difficulty, bars, tempo, seed, title, voicing = 'as-played' } = {}) {
   const level = difficulty ?? riff.level;
   const params = validateGenerateParams({
     progression: riff.chords.slice(0, 32), key: riff.key, timeSignature: riff.timeSignature, tempo,
@@ -161,8 +258,20 @@ export function riffLesson(riff, { difficulty, bars, tempo, seed, title } = {}) 
   // the generator picks "weak" rhythms more often: present the riff's own rhythms that way
   const most = riff.figures.length ? riff.figures[0].count : 1;
   const favour = riff.figures.map((f) => ({ figure: f.figure, score: Math.round(100 - 90 * (f.count / most)) }));
-  const { piece, meta } = generatePiece(params, favour);
+  const plan = shapePlan(voicing, params.chords, playedFromRiff(riff));
+  const { piece, meta } = generatePiece(params, favour, plan.opts);
+  meta.voicing = plan.describe(params.chords, params.key);
   piece.title = (title || `Lesson from riff: ${riff.chords.filter((c, i, a) => i === 0 || c !== a[i - 1]).slice(0, 6).join(' ')} in ${riff.mode ? riff.mode.name : riff.key}, level ${level}`).slice(0, 100);
   piece.tags = ['generated', `level-${level}`, 'from-riff'];
   return { piece, meta: { ...meta, riffRhythms: meta.weakFiguresTargeted, weakFiguresTargeted: [] } };
+}
+
+// The shape and left-hand note used most for each chord of a riff, for shapePlan.
+export function playedFromRiff(riff) {
+  const shapes = {}, bass = {};
+  for (const sh of riff.shapes || []) {
+    if (!shapes[sh.symbol] && sh.treble.length >= 2) shapes[sh.symbol] = sh.treble;
+    if (bass[sh.symbol] === undefined && sh.bass.length && sh.bassRole === 'root') bass[sh.symbol] = sh.bass[0];
+  }
+  return { shapes, bass, bassShift: 0 };
 }

@@ -202,3 +202,13 @@ body.focus-mode .controls { padding:.4rem .7rem; }
 .chip.good { background:#dcfce7; color:#166534; }
 body.focus-mode #fp-challenges, body.focus-mode #fp-challenge-active { display:none !important; }
 .ch-active button { justify-self:start; }
+.ch-grid { border-collapse:collapse; margin:.5rem 0; font-size:.88em; }
+.ch-grid th, .ch-grid td { padding:.25rem .45rem; border:1px solid #e5e7eb; text-align:left; vertical-align:top; }
+.ch-grid td.good { background:#f0fdf4; }
+.ch-grid td.bad { background:#fef2f2; }
+.ch-grid .v-rh, .ch-grid .v-lh { font-size:.85em; color:#374151; white-space:nowrap; }
+.inv-tag { display:inline-block; font-size:.8em; padding:0 .3rem; border-radius:.6rem; background:#dbeafe; color:#1e40af; }
+.shape-table th { text-align:left; padding-right:.6rem; vertical-align:top; }
+.shape-table td { padding-bottom:.25rem; }
+.ch-active select { font-weight:600; }
+.ch-grid th, .shape-table th { text-transform:none; }
