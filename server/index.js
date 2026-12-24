@@ -10,6 +10,7 @@ import { validatePiece, validateRecording } from './validate.js';
 import { analyze } from './analyze.js';
 import { generatePiece, validateGenerateParams } from './generate.js';
 import { recordingToPiece } from './convert.js';
+import { readRiff, riffLesson } from './riff.js';
 import { PROGRESSIONS, KEYS } from './theory.js';
 import { barLength } from './rhythm.js';
 import { findRepertoire, FAMILIES } from './repertoire.js';
@@ -88,7 +89,7 @@ export function createApp({ dataDir = path.join(ROOT, 'data'), seed = true } = {
       endpoints: [
         'GET/POST /api/v1/pieces', 'GET/PUT/PATCH/DELETE /api/v1/pieces/:id', 'GET /api/v1/pieces/:id/measures/:bar', 'GET /api/v1/pieces/:id/chords',
         'GET/POST /api/v1/recordings', 'GET/PUT/PATCH/DELETE /api/v1/recordings/:id',
-        'POST /api/v1/recordings/:id/analyze', 'GET /api/v1/recordings/:id/midi', 'GET /api/v1/recordings/:id/analysis', 'POST /api/v1/recordings/:id/to-piece',
+        'POST /api/v1/recordings/:id/analyze', 'POST /api/v1/recordings/:id/riff', 'GET /api/v1/recordings/:id/midi', 'GET /api/v1/recordings/:id/analysis', 'POST /api/v1/recordings/:id/to-piece',
         'POST /api/v1/generate', 'GET /api/v1/repertoire?family=|figure=&timeSignature=', 'GET /api/v1/progressions', 'GET /api/v1/health',
       ],
     },
@@ -206,6 +207,27 @@ export function createApp({ dataDir = path.join(ROOT, 'data'), seed = true } = {
     const b = await body({ required: false });
     const piece = validatePiece(recordingToPiece(rec, { timeSignature: b.timeSignature, key: b.key, title: b.title }));
     return flag(query, 'save') ? { status: 201, body: pieces.create(piece) } : { body: piece };
+  });
+
+  // ---- freeplay: read a free riff, notate it with its chords, or build a lesson on its chords
+  r.add('POST', `${API}/recordings/:id/riff`, async ({ params, body, query }) => {
+    const rec = recordings.get(params.id);
+    const b = await body({ required: false });
+    const mode = b.mode ?? 'read';
+    if (!['read', 'notate', 'lesson'].includes(mode)) throw new ApiError(400, 'validation_failed', `mode must be "read", "notate" or "lesson" (got ${show(b.mode)}).`, { hint: 'read = key, chords and rhythms; notate = the riff as sheet music with chords; lesson = a new practice piece on the riff\'s chords.', details: [{ field: 'mode', problem: `got ${show(b.mode)}` }] });
+    if (b.align !== undefined && !['bar', 'first-note'].includes(b.align)) throw new ApiError(400, 'validation_failed', `align must be "bar" or "first-note" (got ${show(b.align)}).`, { hint: 'bar: the riff was played to the metronome; first-note: the first note becomes beat 1.', details: [{ field: 'align', problem: `got ${show(b.align)}` }] });
+    const ts = b.timeSignature ?? [4, 4];
+    validateGenerateParams({ timeSignature: ts }); // same rules as Generate: a clear error for an unsupported time signature
+    const riff = readRiff(rec, { timeSignature: ts, key: b.key, align: b.align, title: b.title });
+    const { piece: notated, ...about } = riff;
+    if (mode === 'read') return { body: about };
+    if (mode === 'notate') {
+      const piece = validatePiece(notated);
+      return flag(query, 'save') ? { status: 201, body: { piece: pieces.create(piece), riff: about, saved: true } } : { body: { piece, riff: about, saved: false } };
+    }
+    const { piece, meta } = riffLesson(riff, { difficulty: b.difficulty, bars: b.bars, tempo: b.tempo ?? rec.tempo, seed: b.seed });
+    const valid = validatePiece(piece);
+    return flag(query, 'save') ? { status: 201, body: { piece: pieces.create(valid), meta, riff: about, saved: true } } : { body: { piece: valid, meta, riff: about, saved: false } };
   });
 
   // ---- generate

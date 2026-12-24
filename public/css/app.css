@@ -163,3 +163,14 @@ label.bars .meta { margin-left:.4rem; }
 .chip.bad { background:#fee2e2; color:#991b1b; }
 .chip.oct { background:#fef3c7; color:#92400e; }
 .barchart [data-loopbar] { cursor:pointer; }
+button.big { font-size:1.15em; padding:.6rem 1.2rem; }
+.riff .riff-facts { display:grid; grid-template-columns:max-content 1fr; gap:.35rem .9rem; margin:.7rem 0; }
+.riff .riff-facts dt { font-weight:600; color:#4b5563; }
+.riff .riff-facts dd { margin:0; }
+.riff .riff-chords .chip small { opacity:.65; }
+.riff h3 { margin:1rem 0 .5rem; font-size:1.05em; }
+.riff .lesson-options { display:grid; gap:.9rem; }
+.riff .seg { display:flex; flex-wrap:wrap; gap:.4rem; }
+.riff .seg button { display:flex; flex-direction:column; align-items:flex-start; line-height:1.2; }
+.riff .seg button small { font-size:.75em; opacity:.8; font-weight:normal; }
+.small-label { font-size:.9em; }

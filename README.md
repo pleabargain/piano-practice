@@ -29,8 +29,12 @@ Four starter pieces are created on first run. Data lives in `data/` (git-ignored
    - After a take: per-note colours (green on time, yellow slightly off, orange well off, purple wrong, red missed), per-bar and per-rhythm scores, tips, and **🎼 Pieces** buttons that suggest real pieces using your weakest rhythms.
    - **Chords you played** (after every take): one row per chord with the written keys and inversion next to the keys you played and their inversion (root position, 1st or 2nd inversion), and flags for **wrong keys** ("A#4 instead of A4"), **wrong octaves** ("LH G2 → G3, an octave higher"), missed and extra keys. The tips summarise it, e.g. "Right keys: every note you played belongs to the written chord".
    - **Practice next: ⬇ Easier | Same level | ⬆ Harder** (under the score): builds a new piece on the same chords, key, time signature and length that drills your weak rhythms. Easier drops one rhythm level (or slows the tempo by 15% at level 1), Same level gives new rhythms, Harder adds a level (or speeds up by 10% at level 4). It opens in **Generate**, where you can Listen and then **Save to library & practice**.
-3. **Recordings**: re-analyse, rename, delete, download as `.mid`, **Notate** a take into sheet music, or generate from it.
-4. **Generate**: progression, key, time signature, tempo, level 1–4, optionally targeting a recording's weak spots. **Find real pieces that use a rhythm** lists suggestions (from web search, each with its source link) and a web-search link.
+3. **Freeplay**: riff freely, with no sheet music and no score. Set a tempo (the metronome is optional), press **● Record riff**, play anything, press **■ Stop**. The riff is saved like any take, and the app finds its **key**, the **chord in each bar** and its **rhythms** (you can change the key, or tick *my first note is beat 1* if you didn't play to the metronome). **▶ Play back** replays it on the on-screen piano. Then **build a lesson from the riff**:
+   - **🎼 Practise my riff as played**: the riff as sheet music (rounded to eighth notes) with its chords, so Listen, Play along, Record and *Chords you played* all work on it.
+   - **⬇ Easier | Same level | ⬆ Harder**: a new exercise on the riff's chords and key that reuses its rhythms, one rhythm level below, at, or above the riff's.
+   Both open in **Generate** to Listen and **Save to library & practice**. Older takes without a piece have a **🎸 Riff lesson** button in Recordings.
+4. **Recordings**: re-analyse, rename, delete, download as `.mid`, **Notate** a take into sheet music, or generate from it.
+5. **Generate**: progression, key, time signature, tempo, level 1–4, optionally targeting a recording's weak spots. **Find real pieces that use a rhythm** lists suggestions (from web search, each with its source link) and a web-search link.
 
 ## API
 Everything the UI does goes through `/api/v1`: fetch an exact piece or bar, CRUD pieces and recordings, download `.mid`, analyse, generate, look up repertoire. Full reference: [docs/API.md](docs/API.md). Deep links: `/#practice/<pieceId>[/recording/<recordingId>]`.
@@ -49,6 +53,7 @@ public/   index.html, css, js (staff.js renderer, keyboard.js piano, midi.js inp
           looprec.js continuous loop splitting, nextlevel.js easier/same/harder choices,
           section.js bar ranges (shared with the server), app.js UI)
 server/voicing.js  "Chords you played": inversions, wrong keys and wrong octaves
+server/riff.js     Freeplay: key and chord detection for a riff, notating it, lessons from it
 test/     node --test suites
 ```
 

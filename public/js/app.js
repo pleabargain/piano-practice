@@ -42,16 +42,19 @@ const recorder = new Recorder(input);
 const state = { pieces: [], progressions: null, practice: { piece: null, analysis: null, staff: null, stopListen: null }, draft: null };
 
 // ---------- routing
-const views = ['library', 'practice', 'recordings', 'generate'];
+const views = ['library', 'practice', 'freeplay', 'recordings', 'generate'];
 async function route() {
   if (typeof along !== 'undefined' && along.active) alongStop();
   const [view = 'library', a, b, c] = location.hash.slice(1).split('/');
   const v = views.includes(view) ? view : 'library';
   for (const n of views) $(`view-${n}`).hidden = n !== v;
   document.querySelectorAll('#nav a').forEach((l) => l.classList.toggle('active', l.dataset.view === v));
+  $('keyboard-dock').hidden = !(v === 'practice' || v === 'freeplay');
+  if (v !== 'freeplay' && typeof riffPlayback !== 'undefined' && riffPlayback) riffPlayback();
   try {
     if (v === 'library') await showLibrary();
     if (v === 'practice') await showPractice(a, b === 'recording' ? c : undefined);
+    if (v === 'freeplay') await showFreeplay(a);
     if (v === 'recordings') await showRecordings();
     if (v === 'generate') await showGenerate();
   } catch (e) { showError(e); }
@@ -670,6 +673,127 @@ $('pr-record').onclick = guard(async () => {
 });
 api.get('/health').then((h) => { state.recordingsDir = h.recordingsDir; if (!recorder.active) recInfoIdle(); }).catch(() => recInfoIdle());
 
+// ---------- freeplay: riff freely, then build a lesson from the riff
+const riffState = { rec: null, about: null, ts: [4, 4], align: 'bar' };
+let riffPlayback = null;
+const fpTs = () => $('fp-ts').value.split('/').map(Number);
+
+async function showFreeplay(recordingId) {
+  if (!state.keyList) state.keyList = (await api.get('/progressions')).keys;
+  if (!recordingId || (riffState.rec && riffState.rec.id === recordingId)) { if (riffState.rec) renderRiff(); return; }
+  const rec = await api.get(`/recordings/${recordingId}`);
+  $('fp-tempo').value = rec.tempo;
+  await readRiffInto(rec, { ts: fpTs(), align: 'bar' });
+}
+
+async function readRiffInto(rec, { ts, align, key }) {
+  $('fp-status').textContent = 'Finding the key, chords and rhythms…';
+  const about = await api.post(`/recordings/${rec.id}/riff`, { timeSignature: ts, align, ...(key ? { key } : {}) });
+  Object.assign(riffState, { rec, about, ts, align });
+  $('fp-status').textContent = '';
+  renderRiff();
+}
+
+function renderRiff() {
+  const { rec, about } = riffState;
+  const secs = rec.events.length ? (Math.max(...rec.events.map((e) => e.offMs)) - Math.min(...rec.events.map((e) => e.onMs))) / 1000 : 0;
+  const choices = practiceChoices({ tags: [`level-${about.level}`] }, rec.tempo);
+  const levelWords = ['', 'steady quarters', 'eighths', 'dotted & syncopated', 'sixteenths & rests'];
+  const keys = state.keyList || [about.key];
+  $('fp-result').innerHTML = `<div class="panel riff">
+    <div class="score">🎸 ${esc(rec.title)}</div>
+    <div class="meta">${about.notes} notes · ${secs.toFixed(1)} s · ${about.bars} bar${about.bars === 1 ? '' : 's'} at ${rec.tempo} BPM in ${about.timeSignature.join('/')}</div>
+    <dl class="riff-facts">
+      <dt>Key</dt><dd><select id="fp-key" title="Detected from your notes; change it if it sounds wrong">${keys.map((k) => `<option${k === about.key ? ' selected' : ''}>${esc(k)}</option>`).join('')}</select> <span class="meta">(detected: ${esc(about.key)})</span></dd>
+      <dt>Chords</dt><dd class="riff-chords">${about.chords.map((c, i) => `<span class="chip"><small>bar ${i + 1}</small> <b>${esc(c)}</b></span>`).join(' ')}</dd>
+      <dt>Rhythm</dt><dd>level ${about.level} (${esc(levelWords[about.level])}) · ${about.figures.slice(0, 3).map((f) => `${esc(f.figure)} ×${f.count}`).join(', ')}</dd>
+    </dl>
+    <div class="actions"><button id="fp-play">▶ Play back</button><a class="btn" href="/api/v1/recordings/${esc(rec.id)}/midi" download>⬇ .mid</a>
+      <label class="inline small-label" title="Use this when you did not play to the metronome"><input id="fp-align" type="checkbox"${riffState.align === 'first-note' ? ' checked' : ''}> my first note is beat 1</label></div>
+    <h3>Build a lesson from this riff</h3>
+    <div class="lesson-options">
+      <div><button class="primary" data-riff="notate">🎼 Practise my riff as played</button><div class="meta">Your riff as sheet music with its chords, ready to Listen, Play along and Record.</div></div>
+      <div><div class="seg" role="group" aria-label="Lesson level">${choices.map((c) => `<button class="${c.id === 'same' ? 'primary' : ''}" data-riff="lesson" data-level="${c.difficulty}" data-tempo="${c.tempo}">${c.id === 'easier' ? '⬇ ' : c.id === 'harder' ? '⬆ ' : ''}${esc(c.label)}<small>${esc(c.change)}</small></button>`).join('')}</div>
+        <div class="meta">A new exercise on your chords (${esc(about.chords.filter((c, i, a) => i === 0 || c !== a[i - 1]).slice(0, 8).join(' '))}) that reuses your riff's rhythms.</div></div>
+    </div></div>`;
+  $('fp-play').onclick = guard(() => toggleRiffPlayback());
+  $('fp-key').onchange = guard(() => readRiffInto(rec, { ts: riffState.ts, align: riffState.align, key: $('fp-key').value }));
+  $('fp-align').onchange = guard(() => readRiffInto(rec, { ts: riffState.ts, align: $('fp-align').checked ? 'first-note' : 'bar', key: $('fp-key').value }));
+  for (const b of document.querySelectorAll('#fp-result [data-riff]')) b.onclick = guard(() => buildRiffLesson(b.dataset.riff, Number(b.dataset.level), Number(b.dataset.tempo)));
+}
+
+async function buildRiffLesson(mode, level, tempo) {
+  const { rec, ts, align } = riffState;
+  const body = { mode, timeSignature: ts, align, key: $('fp-key').value };
+  if (mode === 'lesson') Object.assign(body, { difficulty: level, tempo });
+  const res = await api.post(`/recordings/${rec.id}/riff`, body);
+  const chordList = res.riff.chords.filter((c, i, a) => i === 0 || c !== a[i - 1]).slice(0, 8).join(' ');
+  const note = mode === 'notate'
+    ? `Your riff as played (rounded to eighth notes) · key ${res.riff.key} · chords ${chordList}`
+    : `Lesson from your riff · key ${res.riff.key} · chords ${chordList} · level ${res.meta.difficulty}, ${res.piece.tempo} BPM${res.meta.riffRhythms.length ? ` · your rhythms: ${res.meta.riffRhythms.join(', ')}` : ''}`;
+  state.draft = { piece: res.piece, meta: res.meta || null, source: mode === 'notate' ? 'riff-notated' : 'riff', note };
+  location.hash = '#generate';
+  toast(mode === 'notate' ? 'Your riff as sheet music: Listen, then save it to practise.' : 'Lesson ready: Listen, then save it to practise.');
+}
+
+function toggleRiffPlayback() {
+  if (riffPlayback) { riffPlayback(); return; }
+  const evs = riffState.rec.events;
+  if (!evs.length) return;
+  const c = audioCtx();
+  const bus = c.createGain(); bus.connect(c.destination);
+  const first = Math.min(...evs.map((e) => e.onMs));
+  const t0 = c.currentTime + 0.1;
+  for (const e of evs) tone(c, t0 + (e.onMs - first) / 1000, e.note, (e.offMs - e.onMs) / 1000, 0.12, bus);
+  const endMs = Math.max(...evs.map((e) => e.offMs)) - first;
+  const startPerf = performance.now() + 100;
+  const timer = setInterval(() => {
+    const t = performance.now() - startPerf;
+    if (t > endMs + 200) { stop(); return; }
+    piano.setGuide(new Map(evs.filter((e) => e.onMs - first <= t && e.offMs - first > t).map((e) => [e.note, e.note < 60 ? 'bass' : 'treble'])));
+  }, 40);
+  const stop = () => {
+    clearInterval(timer); bus.gain.value = 0; bus.disconnect(); piano.setGuide(new Map()); riffPlayback = null;
+    if ($('fp-play')) $('fp-play').textContent = '▶ Play back';
+  };
+  riffPlayback = stop;
+  $('fp-play').textContent = '■ Stop';
+}
+
+$('fp-record').onclick = guard(async () => {
+  const btn = $('fp-record');
+  if (recorder.active) { recorder.stop(); return; }
+  if (riffPlayback) riffPlayback();
+  const tempo = Number($('fp-tempo').value);
+  const countIn = Number($('fp-count').value);
+  const ts = fpTs();
+  if (!(tempo >= 20 && tempo <= 300)) throw new ApiClientError('Tempo must be between 20 and 300 BPM.', { hint: 'Change the Tempo box.' });
+  if (!Number.isInteger(countIn) || countIn < 0 || countIn > 8) throw new ApiClientError('Count-in must be a whole number from 0 to 8 beats.', { hint: 'Change the Count-in box.' });
+  const metro = $('fp-metro').checked;
+  const len = (ts[0] * 4) / ts[1];
+  btn.textContent = '■ Stop'; btn.classList.add('on');
+  const started = performance.now();
+  recorder.start({
+    tempo, beatsPerBar: ts[0], countInBeats: countIn, totalBeats: undefined, metronome: () => $('fp-metro').checked,
+    onBeat: (b, counting) => {
+      const t = Math.max(0, (performance.now() - started) / 1000 - (countIn * 60) / tempo);
+      $('fp-status').textContent = counting ? `Count-in… ${Math.ceil(-b)}` : `🎸 Recording your riff · bar ${Math.floor(b / len) + 1} · ${recorder.noteCount()} notes · ${Math.floor(t / 60)}:${String(Math.floor(t % 60)).padStart(2, '0')}. Press Stop when you are done.`;
+    },
+    onStop: guard(async ({ events, startedAt }) => {
+      btn.textContent = '● Record riff'; btn.classList.remove('on');
+      if (!events.length) {
+        $('fp-status').textContent = '';
+        throw new MidiError('No notes were captured.', 'Check that your MIDI keyboard is connected (open the MIDI ⚙ menu in the top corner) or play with the computer keys A S D F G H J K.');
+      }
+      $('fp-status').textContent = 'Saving your riff…';
+      const rec = await api.post('/recordings', { title: `Riff ${new Date().toLocaleString()}`, pieceId: null, tempo, startedAt, events });
+      history.replaceState(null, '', `#freeplay/${rec.id}`);
+      await readRiffInto(rec, { ts, align: metro ? 'bar' : 'first-note' });
+      toast('Riff saved. Build a lesson from it below.');
+    }),
+  });
+});
+
 // ---------- recordings
 async function showRecordings() {
   const [recs, pieces] = await Promise.all([api.get('/recordings?limit=200'), api.get('/pieces?limit=200')]);
@@ -678,7 +802,7 @@ async function showRecordings() {
   $('rec-list').innerHTML = `<table><tr><th>Take</th><th>Piece</th><th>Tempo</th><th>Notes</th><th>Actions</th></tr>${recs.items.map((r) => `
     <tr data-id="${r.id}"><td>${esc(r.title)}<div class="meta">${new Date(r.createdAt).toLocaleString()}</div>${r.file ? `<div class="meta mono" title="${esc(r.file.path)}">${esc(r.file.name)}</div>` : ''}</td>
     <td>${r.pieceId && byId[r.pieceId] ? esc(byId[r.pieceId].title) : '<span class="meta">none</span>'}</td><td>${r.tempo}</td><td>${r.events.length}</td>
-    <td class="actions"><button class="small primary" data-act="view">View / analyze</button><a class="btn small" href="/api/v1/recordings/${esc(r.id)}/midi" download title="Download as a .mid file">⬇ .mid</a><button class="small" data-act="notate">Notate</button><button class="small" data-act="gen">Generate from this</button><button class="small" data-act="rename">Rename</button><button class="small danger" data-act="del">Delete</button></td></tr>`).join('')}</table>`;
+    <td class="actions"><button class="small primary" data-act="view">View / analyze</button><a class="btn small" href="/api/v1/recordings/${esc(r.id)}/midi" download title="Download as a .mid file">⬇ .mid</a>${r.pieceId ? '' : '<button class="small" data-act="riff" title="Find its key and chords and build a lesson from it">🎸 Riff lesson</button>'}<button class="small" data-act="notate">Notate</button><button class="small" data-act="gen">Generate from this</button><button class="small" data-act="rename">Rename</button><button class="small danger" data-act="del">Delete</button></td></tr>`).join('')}</table>`;
   state.recs = Object.fromEntries(recs.items.map((r) => [r.id, r]));
   state.pieceMap = byId;
 }
@@ -705,6 +829,7 @@ $('rec-list').addEventListener('click', guard(async (e) => {
     location.hash = '#generate';
   }
   if (act === 'gen') location.hash = `#generate/${id}`;
+  if (act === 'riff') location.hash = `#freeplay/${id}`;
   if (act === 'rename') {
     const title = prompt('New name for this take:', rec.title);
     if (title) { await api.patch(`/recordings/${id}`, { title }); await showRecordings(); }
@@ -762,8 +887,8 @@ $('gen-form').addEventListener('submit', guard(async (e) => {
 function drawDraft() {
   const { piece, meta, source } = state.draft;
   $('gen-result').innerHTML = `<div class="panel"><div class="bar"><div><strong>${esc(piece.title)}</strong>
-    <div class="meta">${source === 'generated' ? `Seed ${meta.seed}` + (meta.weakFiguresTargeted.length ? ` · drills: ${meta.weakFiguresTargeted.map(esc).join(', ')}` : '') : 'Notated from your recording (quantized to eighth notes; chords not detected)'}</div></div>
-    <div class="actions"><button id="dr-listen">▶ Listen</button><button class="primary" id="dr-save">Save to library &amp; practice</button></div></div>
+    <div class="meta">${state.draft.note ? esc(state.draft.note) : source === 'generated' ? `Seed ${meta.seed}` + (meta.weakFiguresTargeted.length ? ` · drills: ${meta.weakFiguresTargeted.map(esc).join(', ')}` : '') : 'Notated from your recording (quantized to eighth notes; chords not detected)'}</div></div>
+    <div class="actions">${String(source).startsWith('riff') && riffState.rec ? `<a class="btn" href="#freeplay/${esc(riffState.rec.id)}">← Back to my riff</a>` : ''}<button id="dr-listen">▶ Listen</button><button class="primary" id="dr-save">Save to library &amp; practice</button></div></div>
     <div id="dr-staff" class="staffbox"></div></div>`;
   const staff = renderStaff($('dr-staff'), piece);
   let stop = null;

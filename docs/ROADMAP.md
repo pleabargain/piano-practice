@@ -10,6 +10,7 @@ Ranked for a **new piano player**. Each item has **Difficulty** (how hard the co
 
 ## Recently done
 - [x] **Continuous loop**: Record keeps going from bar 1 without stopping; each time through is saved and scored as its own take.
+- [x] **Freeplay**: record a riff, see its key, chords and rhythms, and build a lesson from it (as played, or a new exercise on its chords at an easier, same or harder level).
 - [x] **Chords you played**: written vs played inversion for every chord, wrong keys and wrong octaves named.
 - [x] **Loop a section until mastered**: choose bars; a clean run needs timing, keys, notes and (optionally) the written chord shape.
 - [x] **Easier / Same level / Harder** after a take: a new piece on the same chords that drills the weak rhythms, one level (or tempo step) away.
@@ -22,6 +23,9 @@ Ranked for a **new piano player**. Each item has **Difficulty** (how hard the co
 | **"Practise it now"** button next to Easier/Harder that saves the piece and opens Practice in one click | 1 | 4 | Skips the Generate detour when the player just wants to play. |
 | **Group a continuous take's passes** in Recordings (one row, expandable) and offer to delete the weak ones | 2 | 3 | A long loop session can create many takes that clutter the list. |
 | **Remember the level a player last chose** per piece and suggest it next time | 2 | 3 | Keeps progression going across sessions. |
+| **Riff chord detection: 7th chords and two chords per bar** | 3 | 4 | Detection picks one major or minor triad per bar today; riffs with a chord change on beat 3 or a 7th get simplified. |
+| **Riff without a metronome: detect the tempo** from the riff itself | 4 | 4 | Riffing without a click is natural, but the notation then depends on the tempo box being close. |
+| **Riff library**: name riffs and keep them apart from practice takes | 1 | 3 | Riffs are ideas worth keeping; today they sit among takes in Recordings. |
 | **Gap between passes as an option** (e.g. one bar of rest) for players who need a breath before bar 1 | 1 | 3 | Back-to-back looping is hard for absolute beginners. |
 
 ## Tier 1: quick wins (Difficulty 1-2)

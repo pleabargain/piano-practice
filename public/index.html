@@ -12,6 +12,7 @@
     <nav id="nav">
       <a href="#library" data-view="library">Library</a>
       <a href="#practice" data-view="practice">Practice</a>
+      <a href="#freeplay" data-view="freeplay">Freeplay</a>
       <a href="#recordings" data-view="recordings">Recordings</a>
       <a href="#generate" data-view="generate">Generate</a>
     </nav>
@@ -82,10 +83,19 @@
         </div>
       </div>
       <div id="pr-feedback"></div>
-      <div id="keyboard-dock">
-        <div class="dock-legend"><span class="c-right">Right hand</span><span class="c-left">Left hand</span><span class="c-user">You</span><span class="dock-note">88 keys · the dot marks Middle C · click a key to hear it</span></div>
-        <div id="piano"></div>
+    </section>
+
+    <section id="view-freeplay" hidden>
+      <div class="panel controls">
+        <label title="The beat your riff is written to. Play to the metronome for the most accurate sheet music and lesson.">Tempo (BPM) <input id="fp-tempo" type="number" min="20" max="300" value="90"></label>
+        <label title="Beats per bar">Time <select id="fp-ts"><option>4/4</option><option>3/4</option><option>2/4</option></select></label>
+        <label title="Clicks before recording starts">Count-in (beats) <input id="fp-count" type="number" min="0" max="8" value="4"></label>
+        <label class="inline" title="A steady click. Your riff lines up with it, so its bars and rhythms come out right."><input id="fp-metro" type="checkbox" checked> Metronome</label>
+        <button id="fp-record" class="rec big" title="Record anything you like. Press again to stop.">● Record riff</button>
       </div>
+      <p class="hint">🎸 Riff freely: no sheet music, no score. Press <b>● Record riff</b>, play, and press <b>■ Stop</b>. The app finds the key, the chord in each bar and your rhythms, then you can turn the riff into a lesson.</p>
+      <div id="fp-status" class="status" aria-live="polite"></div>
+      <div id="fp-result"></div>
     </section>
 
     <section id="view-recordings" hidden>
@@ -112,6 +122,11 @@
       <div id="gen-result"></div>
     </section>
   </main>
+  <div id="keyboard-dock" hidden>
+        <div class="dock-legend"><span class="c-right">Right hand</span><span class="c-left">Left hand</span><span class="c-user">You</span><span class="dock-note">88 keys · the dot marks Middle C · click a key to hear it</span></div>
+        <div id="piano"></div>
+      </div>
+
 
   <dialog id="rep-dialog">
     <div id="rep-body"></div>

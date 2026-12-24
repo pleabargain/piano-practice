@@ -60,6 +60,7 @@ GET    /recordings/:id/midi     download the take as a Standard MIDI file
 POST   /recordings/:id/analyze  body {"pieceId"?} → analysis (stored)
 GET    /recordings/:id/analysis last analysis
 POST   /recordings/:id/to-piece[?save=true]  body {"timeSignature"?,"key"?,"title"?} → notated piece
+POST   /recordings/:id/riff[?save=true]      body {"mode"?,"timeSignature"?,"key"?,"align"?,"difficulty"?,"tempo"?,"bars"?,"seed"?} → freeplay riff
 ```
 Recording:
 ```json
@@ -76,6 +77,14 @@ The name is `<piece-title>-recording-<notes>-notes-<ISO date>.mid` (colons and d
 `onMs`/`offMs` are measured from the first beat of bar 1 (after any count-in) and `tempo` is the BPM you played at. Editing a recording discards its stored analysis.
 
 **Takes of a few bars:** add `"section": { "fromBar": 3, "toBar": 4 }` (1-based, inclusive). Then `onMs` is measured from the first beat of `fromBar`, the take is analysed against just those bars, and every bar number in the analysis is still the full piece's (bar 3 is reported as 3). A section past the piece's last bar is rejected at analysis with `422 section_outside_piece`.
+
+### Freeplay riffs
+`POST /recordings/:id/riff` reads a free take (one with no piece). `mode`:
+- `read` (default): `{ key, timeSignature, bars, chords: ["C","G","Am","F"] (one per bar), level (1-4), figures: [{figure, count}], notes }`. The key is detected among the supported keys unless you pass `key`; each bar's chord is the major or minor triad that best explains how long each note sounds, with the lowest note as a hint for the root.
+- `notate`: `{ piece, riff, saved }`: the riff as sheet music (eighth-note grid) with chord symbols where the chord changes, tagged `from-riff`.
+- `lesson`: `{ piece, meta, riff, saved }`: a generated piece on the riff's chords and key at `difficulty` (default: the riff's own level), `tempo` (default: the riff's) and `bars` (default: the riff's length, 4 to 16), favouring the riff's rhythm figures (`meta.riffRhythms`).
+
+`align`: `bar` (default) keeps the riff's position in the bar, for riffs played to the metronome; `first-note` makes the first note beat 1 of bar 1. Leading silence is dropped either way. `?save=true` also stores the piece in the library (201). An empty riff gives `422 recording_empty`.
 
 ### Analysis
 `summary` (overall %, good/ok/off/missed/wrong/extra counts, average timing error, `tendency`: rushing | dragging | steady), `notes` (per note status and deviation in beats/ms), `bars` (accuracy per bar), `chords` (score per chord), `figures` (rhythm figures such as `eighth off-beat`, weakest first) and plain-English `feedback`. Takes of a few bars also return `section`.

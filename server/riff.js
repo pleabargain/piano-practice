@@ -1,0 +1,139 @@
+// Freeplay: make sense of a free riff (no piece behind it) and build a lesson from it.
+// Finds the key, one chord per bar and the rhythms used, then either notates the riff with those
+// chords or generates a practice piece on the same chords that leans on the riff's rhythms.
+import { ApiError } from './errors.js';
+import { KEYS, SHARP_NAMES, FLAT_NAMES } from './theory.js';
+import { barLength, figureOf } from './rhythm.js';
+import { recordingToPiece } from './convert.js';
+import { generatePiece, validateGenerateParams } from './generate.js';
+
+// Krumhansl-Kessler major key profile (index 0 = tonic)
+const MAJOR = [6.35, 2.23, 3.48, 2.33, 4.38, 4.09, 2.52, 5.19, 2.39, 3.66, 2.29, 2.88];
+const CANDIDATES = [['', [0, 4, 7]], ['m', [0, 3, 7]]];
+
+const nameFor = (pc, key) => ((KEYS[key] && KEYS[key].acc < 0) ? FLAT_NAMES : SHARP_NAMES)[((pc % 12) + 12) % 12];
+
+// Move the riff so it starts in the first bar. align 'bar': keep the position inside the bar (the
+// riff was played to the metronome); 'first-note': the first note becomes beat 1 of bar 1.
+export function alignRiff(events, beatMs, len, align = 'bar') {
+  if (!events.length) return [];
+  const first = Math.min(...events.map((e) => e.onMs));
+  const barMs = beatMs * len;
+  // a note a hair before a barline belongs to that bar
+  const shift = align === 'first-note' ? first : Math.floor((first + beatMs * 0.25) / barMs) * barMs;
+  return events.map((e) => ({ ...e, onMs: e.onMs - shift, offMs: e.offMs - shift }));
+}
+
+// Weight of each note name: how long it sounds, so held chord tones outweigh passing notes.
+function pcWeights(events, fromMs, toMs) {
+  const w = new Array(12).fill(0);
+  for (const e of events) {
+    const a = Math.max(fromMs, e.onMs);
+    const b = Math.min(toMs, Math.max(e.offMs, e.onMs + 1));
+    if (b > a) w[e.note % 12] += b - a;
+  }
+  return w;
+}
+
+export function detectKey(events) {
+  const w = pcWeights(events, -Infinity, Infinity);
+  if (!w.some((x) => x > 0)) return 'C';
+  let best = 'C';
+  let bestScore = -Infinity;
+  for (const [key, { pc }] of Object.entries(KEYS)) {
+    let s = 0;
+    for (let i = 0; i < 12; i++) s += w[(pc + i) % 12] * MAJOR[i];
+    if (s > bestScore) { bestScore = s; best = key; }
+  }
+  return best;
+}
+
+// The chord that best explains a bar: its notes should sound long, other notes little, and the
+// lowest note is a strong hint for the root. Chords that belong to the key win ties.
+export function detectChord(events, fromMs, toMs, key) {
+  const inBar = events.filter((e) => e.onMs < toMs && e.offMs > fromMs);
+  if (!inBar.length) return null;
+  const w = pcWeights(inBar, fromMs, toMs);
+  const total = w.reduce((a, b) => a + b, 0) || 1;
+  const bassPc = inBar.reduce((lo, e) => (e.note < lo.note ? e : lo)).note % 12;
+  const keyPc = KEYS[key].pc;
+  const diatonic = new Set([0, 2, 4, 5, 7, 9, 11].map((i) => (keyPc + i) % 12));
+  let best = null;
+  for (let root = 0; root < 12; root++) {
+    for (const [q, ivs] of CANDIDATES) {
+      const tones = ivs.map((i) => (root + i) % 12);
+      const inside = tones.reduce((s, pc) => s + w[pc], 0) / total;
+      const covered = tones.filter((pc) => w[pc] > 0).length / tones.length;
+      let score = inside + 0.25 * covered + (root === bassPc ? 0.2 : 0) + (tones.every((pc) => diatonic.has(pc)) ? 0.08 : 0) + (w[root] > 0 ? 0.05 : 0);
+      if (!best || score > best.score) best = { score, symbol: nameFor(root, key) + q };
+    }
+  }
+  return best.symbol;
+}
+
+// The rhythm level (1-4) a notated riff needs, from the note lengths and where notes start.
+export function riffLevel(piece) {
+  const evs = piece.measures.flatMap((m) => [...m.treble, ...m.bass]).filter((e) => e.pitches.length);
+  const has = (f) => evs.some(f);
+  if (has((e) => [0.25, 0.75].includes(e.duration) || (e.beat * 4) % 2 === 1)) return 4;
+  if (has((e) => [1.5, 3].includes(e.duration) || ((e.beat * 2) % 2 === 1 && e.duration >= 1))) return 3;
+  if (has((e) => e.duration === 0.5 || (e.beat * 2) % 2 === 1)) return 2;
+  return 1;
+}
+
+/**
+ * What is in a riff. rec: { tempo, events }. Returns
+ * { key, timeSignature, bars, chords: [one symbol per bar], level, figures: [{figure, count}], notes, piece }
+ * where piece is the riff notated with those chords.
+ */
+export function readRiff(rec, { timeSignature = [4, 4], key, align = 'bar', title } = {}) {
+  if (!rec.events || !rec.events.length) {
+    throw new ApiError(422, 'recording_empty', 'This riff has no notes, so there is nothing to build a lesson from.', { hint: 'Record a riff with at least a few notes first.' });
+  }
+  if (key !== undefined && !KEYS[key]) {
+    throw new ApiError(400, 'validation_failed', `"${key}" is not a key this app supports.`, { hint: `Use one of: ${Object.keys(KEYS).join(', ')}, or leave key out to detect it.`, details: [{ field: 'key', problem: `got ${JSON.stringify(key)}` }] });
+  }
+  const len = barLength(timeSignature);
+  const beatMs = 60000 / rec.tempo;
+  const events = alignRiff(rec.events, beatMs, len, align);
+  const k = key || detectKey(events);
+  const piece = recordingToPiece({ ...rec, events }, { timeSignature, key: k, title: title || `${rec.title || 'Riff'} (as played)` });
+  const barMs = beatMs * len;
+  const chords = [];
+  for (let b = 0; b < piece.measures.length; b++) {
+    const c = detectChord(events, b * barMs, (b + 1) * barMs, k);
+    chords.push(c || chords[chords.length - 1] || null);
+  }
+  const first = chords.find(Boolean) || k;
+  const perBar = chords.map((c) => c || first);
+  // chord symbols on the sheet music only where the chord changes
+  piece.chords = perBar.map((symbol, i) => ({ bar: i + 1, beat: 0, symbol })).filter((c, i) => i === 0 || c.symbol !== perBar[i - 1]);
+  piece.tags = ['from-riff'];
+  const figMap = new Map();
+  for (const m of piece.measures) for (const hand of ['treble', 'bass']) for (const e of m[hand]) {
+    if (!e.pitches.length) continue;
+    const f = figureOf(e.beat, e.duration);
+    figMap.set(f, (figMap.get(f) || 0) + 1);
+  }
+  const figures = [...figMap].map(([figure, count]) => ({ figure, count })).sort((a, b) => b.count - a.count);
+  return { key: k, timeSignature, bars: piece.measures.length, chords: perBar, level: riffLevel(piece), figures, notes: rec.events.length, piece };
+}
+
+/**
+ * A new practice piece on the riff's chords, at a rhythm level, that favours the riff's rhythms.
+ * bars: length of the lesson (default: the riff's length, at least 4, at most 16).
+ */
+export function riffLesson(riff, { difficulty, bars, tempo, seed, title } = {}) {
+  const level = difficulty ?? riff.level;
+  const params = validateGenerateParams({
+    progression: riff.chords.slice(0, 32), key: riff.key, timeSignature: riff.timeSignature, tempo,
+    bars: bars ?? Math.min(16, Math.max(4, riff.bars)), difficulty: level, ...(seed !== undefined ? { seed } : {}),
+  });
+  // the generator picks "weak" rhythms more often: present the riff's own rhythms that way
+  const most = riff.figures.length ? riff.figures[0].count : 1;
+  const favour = riff.figures.map((f) => ({ figure: f.figure, score: Math.round(100 - 90 * (f.count / most)) }));
+  const { piece, meta } = generatePiece(params, favour);
+  piece.title = (title || `Lesson from riff: ${riff.chords.filter((c, i, a) => i === 0 || c !== a[i - 1]).slice(0, 6).join(' ')} in ${riff.key}, level ${level}`).slice(0, 100);
+  piece.tags = ['generated', `level-${level}`, 'from-riff'];
+  return { piece, meta: { ...meta, riffRhythms: meta.weakFiguresTargeted, weakFiguresTargeted: [] } };
+}
