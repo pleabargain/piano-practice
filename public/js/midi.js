@@ -225,7 +225,7 @@ export class Recorder {
     const now = this.perfNow() - rec.downbeatPerf;
     for (const ev of rec.open.values()) ev.offMs = Math.max(ev.onMs, now);
     const events = rec.events.filter((e) => e.offMs !== null);
-    const result = { events, startedAt: rec.startedAt, ignoredEarly: rec.early };
+    const result = { events, startedAt: rec.startedAt, ignoredEarly: rec.early, stoppedMs: Math.round(now * 10) / 10 };
     rec.onStop && rec.onStop(result);
     return result;
   }

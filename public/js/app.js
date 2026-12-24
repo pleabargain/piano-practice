@@ -5,6 +5,8 @@ import { Metronome } from './metronome.js';
 import { createKeyboard, noteName as keyName } from './keyboard.js';
 import { buildSteps, evaluate, describeStep, describeFeedback } from './playalong.js';
 import { Mastery } from './mastery.js';
+import { loopPosition, splitPasses, passCoverage } from './looprec.js';
+import { practiceChoices, generateBody, choiceTitle, barChords } from './nextlevel.js';
 
 const $ = (id) => document.getElementById(id);
 const esc = (s) => String(s ?? '').replace(/[&<>"]/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;' })[c]);
@@ -184,13 +186,39 @@ function showAnalysis(a) {
       <div class="panel"><div class="score">${s.overall}%</div>
         <div class="meta">${s.good} on time · ${s.ok} slightly off · ${s.off} well off · ${s.wrong} wrong · ${s.missed} missed · ${s.extra} extra<br>Average timing error ${s.timingAvgMs} ms · ${esc(s.tendency)}</div>
         <ul>${a.feedback.map((f) => `<li>${esc(f)}</li>`).join('')}</ul>
-        <div class="actions"><button class="primary small" id="fb-gen">Generate practice from these weak spots</button></div></div>
+        ${nextPieceHtml()}</div>
       <div class="panel"><strong>Accuracy per bar</strong>
         <div class="barchart" style="margin-bottom:22px">${a.bars.map((b) => `<div style="height:${Math.max(3, ((b.accuracy ?? 0) / maxBar) * 100)}%;${(b.accuracy ?? 0) < 70 ? 'background:#dc2626' : ''}" title="Bar ${b.bar}: ${b.accuracy ?? '-'}%"><small>${b.bar}</small></div>`).join('')}</div>
         <strong>Rhythm figures (weakest first)</strong>
         <table>${a.figures.slice(0, 6).map((f) => `<tr><td>${esc(f.figure)}</td><td>${f.count}×</td><td>${f.score}%</td><td><button class="small" data-fig="${esc(f.figure)}" title="Real pieces that use this rhythm">🎼 Pieces</button></td></tr>`).join('')}</table></div>
     </div>`;
-  $('fb-gen').onclick = () => { location.hash = `#generate/${a.recordingId}`; };
+  for (const b of document.querySelectorAll('#pr-feedback [data-next]')) b.onclick = guard(() => makeNextPiece(b.dataset.next, a.recordingId));
+}
+
+// ---------- after a take: an easier, same-level or harder piece that drills the same weak spots
+function nextChoices() {
+  const piece = state.practice.piece;
+  return piece ? practiceChoices(piece, Number($('pr-tempo').value) || piece.tempo) : [];
+}
+function nextPieceHtml() {
+  const choices = nextChoices();
+  if (!choices.length) return '';
+  return `<div class="nextpiece"><div class="meta">Practice next: a new piece on the same chords that drills these weak spots</div>
+    <div class="seg" role="group" aria-label="Next practice piece">${choices.map((c) => `<button class="small${c.id === 'same' ? ' primary' : ''}" data-next="${c.id}" title="${esc(c.change)}">${c.id === 'easier' ? '⬇ ' : c.id === 'harder' ? '⬆ ' : ''}${esc(c.label)}<small>${esc(c.change)}</small></button>`).join('')}</div></div>`;
+}
+async function makeNextPiece(id, recordingId) {
+  const piece = state.practice.piece;
+  const choice = nextChoices().find((c) => c.id === id);
+  if (!piece || !choice) throw new ApiClientError('Choose a piece first.', { hint: 'Pick one from the Piece menu.' });
+  if (!barChords(piece).length) throw new ApiClientError(`"${piece.title}" has no chord symbols, so a new piece cannot be built on its chords.`, { hint: 'Use the Generate tab and pick a progression instead.' });
+  const res = await api.post('/generate', generateBody(piece, choice, recordingId));
+  res.piece.title = choiceTitle(piece, choice);
+  state.draft = { piece: res.piece, meta: res.meta, source: 'generated', choice };
+  // show the same settings in the Generate form, so "Generate" there makes another variation
+  $('gen-tempo').value = choice.tempo; $('gen-bars').value = res.piece.measures.length; $('gen-level').value = String(choice.difficulty);
+  $('gen-ts').value = piece.timeSignature.join('/');
+  location.hash = `#generate/${recordingId}`;
+  toast(`${choice.label}: ${choice.change}. Listen, then save it to practice.`);
 }
 
 // ---------- keyboard + lighting
@@ -247,14 +275,14 @@ function clearLights() {
 // ---------- mastery (shared by Record, Play-along and Listen)
 const mastery = new Mastery();
 const loopSettings = () => ({ loop: $('pr-loop').checked, target: Number($('pr-master').value), pass: Number($('pr-pass').value) });
-function masteryCard({ clean, detail, rule }) {
+function masteryCard({ clean, detail, rule, note }) {
   const { target } = loopSettings();
   const done = mastery.isMastered(target);
   const last = mastery.history[mastery.history.length - 1];
   return `<div class="panel mastery"><div class="score">${done ? '🎉 Mastered!' : clean ? '✅ Clean run' : '👍 Keep going'}</div>
     <div class="meta">Run ${last.run}: ${esc(detail)} · clean runs in a row: <span class="dots">${mastery.dots(target)}</span> (goal ${target}, ${esc(rule)})</div>
     <div class="meta">History: ${mastery.history.map((h) => `run ${h.run}: ${h.clean ? 'clean' : 'not yet'} (${esc(h.label)})`).join(' · ')}</div>
-    <p>${done ? 'You played it cleanly ' + target + ' times in a row. Try a harder level or a faster tempo.' : loopSettings().loop ? 'Looping: the next run starts automatically. Press the button again to stop.' : 'Loop is off: press the button for another run, or turn on 🔁 Loop until mastered.'}</p></div>`;
+    <p>${done ? 'You played it cleanly ' + target + ' times in a row. Try a harder level or a faster tempo.' : note ? esc(note) : loopSettings().loop ? 'Looping: the next run starts automatically. Press the button again to stop.' : 'Loop is off: press the button for another run, or turn on 🔁 Loop until mastered.'}</p></div>`;
 }
 
 // ---------- play along (the music waits for you; any chord inversion counts)
@@ -473,21 +501,26 @@ async function startRecording({ continuing = false } = {}) {
   if (!Number.isInteger(countIn) || countIn < 0 || countIn > 8) throw new ApiClientError('Count-in must be a whole number from 0 to 8 beats.', { hint: 'Change the Count-in box.' });
   const len = barLen(piece);
   const recEvs = schedule(piece);
+  const pieceBeats = piece.measures.length * len;
+  const continuous = $('pr-continuous').checked;
   if (!continuing) { mastery.reset(); $('pr-feedback').innerHTML = ''; }
   state.practice.analysis = null; drawPractice();
   btn.textContent = '■ Stop'; btn.classList.add('on');
   recInfoRecording(piece);
   recorder.start({
-    tempo, beatsPerBar: piece.timeSignature[0], countInBeats: countIn, totalBeats: piece.measures.length * len, metronome: () => $('pr-metro').checked, // checked live, so switching it off takes effect immediately
+    tempo, beatsPerBar: piece.timeSignature[0], countInBeats: countIn, totalBeats: continuous ? undefined : pieceBeats, metronome: () => $('pr-metro').checked, // checked live, so switching it off takes effect immediately
     onBeat: (b, counting) => {
       const c = $('rec-count'); if (c) c.textContent = recorder.noteCount();
-      $('pr-status').textContent = counting ? `Count-in… ${Math.ceil(-b)}` : `Recording${mastery.runs ? ` (run ${mastery.runs + 1})` : ''}: bar ${Math.min(piece.measures.length, Math.floor(b / len) + 1)}`;
+      const pos = continuous ? loopPosition(b, pieceBeats) : { pass: 0, beat: b };
+      $('pr-status').textContent = counting ? `Count-in… ${Math.ceil(-b)}`
+        : continuous ? `♾ Looping, time through ${pos.pass + 1}: bar ${Math.floor(pos.beat / len) + 1}. Keep playing; press Stop when you are done.`
+        : `Recording${mastery.runs ? ` (run ${mastery.runs + 1})` : ''}: bar ${Math.min(piece.measures.length, Math.floor(b / len) + 1)}`;
       if (!counting) {
-        state.practice.staff.setPlayhead(Math.floor(b / len), b % len);
-        if ($('pr-guide').checked) lightAt(piece, recEvs, b, false);
+        state.practice.staff.setPlayhead(Math.floor(pos.beat / len), pos.beat % len);
+        if ($('pr-guide').checked) lightAt(piece, recEvs, pos.beat, false);
       } else clearLights();
     },
-    onStop: guard(async ({ events, startedAt }) => {
+    onStop: guard(async ({ events, startedAt, stoppedMs }) => {
       btn.textContent = '● Record'; btn.classList.remove('on');
       state.practice.staff.clearPlayhead();
       clearLights();
@@ -495,6 +528,7 @@ async function startRecording({ continuing = false } = {}) {
         $('pr-status').textContent = ''; recInfoIdle();
         throw new MidiError('No notes were captured.', 'Check that your MIDI keyboard is connected (open the MIDI ⚙ menu in the top corner) or play with the computer keys A S D F G H J K, and that you started playing after the count-in.');
       }
+      if (continuous) { await finishLoopTake({ piece, tempo, startedAt, events, stoppedMs, pieceBeats }); return; }
       $('pr-status').textContent = 'Saving and analyzing…';
       const rec = await api.post('/recordings', { title: `Take ${new Date().toLocaleString()}`, pieceId: piece.id, tempo, startedAt, events });
       const a = await api.post(`/recordings/${rec.id}/analyze`, {});
@@ -521,6 +555,41 @@ async function startRecording({ continuing = false } = {}) {
       tick();
     }),
   });
+}
+
+// A continuous take is cut into one take per time through the piece; each is saved and scored.
+async function finishLoopTake({ piece, tempo, startedAt, events, stoppedMs, pieceBeats }) {
+  const beatMs = 60000 / tempo;
+  const passMs = pieceBeats * beatMs;
+  const all = splitPasses(events, { passMs, beatMs });
+  // a last time through that covers less than half the piece would only score as "missed notes"
+  const kept = all.filter((p, i) => all.length === 1 || i < all.length - 1 || passCoverage(p.pass, stoppedMs, passMs) >= 0.5);
+  const dropped = all.length - kept.length;
+  const { pass } = loopSettings();
+  const stamp = new Date().toLocaleString();
+  const results = [];
+  for (const [i, p] of kept.entries()) {
+    $('pr-status').textContent = `Saving and analyzing time through ${i + 1} of ${kept.length}…`;
+    const rec = await api.post('/recordings', { title: `Take ${stamp} · loop ${p.pass + 1}`, pieceId: piece.id, tempo, startedAt, events: p.events });
+    const a = await api.post(`/recordings/${rec.id}/analyze`, {});
+    results.push({ p, rec, a });
+    const clean = a.summary.overall >= pass;
+    mastery.finish({ clean, label: `${a.summary.overall}%` });
+  }
+  const last = results[results.length - 1];
+  const best = results.reduce((x, y) => (y.a.summary.overall > x.a.summary.overall ? y : x));
+  state.practice.analysis = last.a;
+  drawPractice(); showAnalysis(last.a);
+  recInfoSaved(last.rec, piece, last.a);
+  history.replaceState(null, '', `#practice/${piece.id}/recording/${last.rec.id}`);
+  const lastClean = last.a.summary.overall >= pass;
+  const scores = results.map(({ p, a }) => `<li>Time ${p.pass + 1}: <b>${a.summary.overall}%</b>${a.summary.overall >= pass ? ' ✅' : ''}</li>`).join('');
+  $('pr-feedback').insertAdjacentHTML('afterbegin', `<div class="panel loopsum"><div class="score">♾ ${results.length} time${results.length > 1 ? 's' : ''} through</div>
+    <div class="meta">Best ${best.a.summary.overall}% (time ${best.p.pass + 1}) · each one is saved as its own recording. The staff shows the last one.${dropped ? ' The unfinished last time through (less than half the piece) was not saved.' : ''}</div>
+    <ol class="loopscores">${scores}</ol></div>`
+    + masteryCard({ clean: lastClean, detail: `score ${last.a.summary.overall}% (pass mark ${pass}%)`, rule: `score ≥ ${pass}%`, note: 'Press ● Record to loop again.' }));
+  $('pr-status').textContent = `Done: ${results.length} time${results.length > 1 ? 's' : ''} through, best ${best.a.summary.overall}%.`;
+  if (mastery.isMastered(loopSettings().target)) toast('Mastered! 🎉');
 }
 
 $('pr-record').onclick = guard(async () => {
