@@ -50,11 +50,13 @@ function revealSystem(svgEl, sysIndex, sysH, width, track) {
   const top = rect.top + sysIndex * sysH * scale;
   const header = document.querySelector('header');
   const dock = document.getElementById('keyboard-dock');
-  const dockVisible = dock && dock.offsetParent !== null;
+  // the keyboard is position:fixed, so offsetParent is always null for it: check its box instead
+  const dockBox = dock && !dock.hidden ? dock.getBoundingClientRect() : null;
+  const dockVisible = !!dockBox && dockBox.height > 0;
   const delta = scrollDeltaFor({
     top, bottom: top + sysH * scale,
     availTop: (header ? header.getBoundingClientRect().bottom : 0) + 8,
-    availBottom: (dockVisible ? dock.getBoundingClientRect().top : window.innerHeight) - 8,
+    availBottom: (dockVisible ? dockBox.top : window.innerHeight) - 8,
   });
   if (delta) { track.scrolledAt = now; window.scrollBy({ top: delta, behavior: 'smooth' }); }
 }

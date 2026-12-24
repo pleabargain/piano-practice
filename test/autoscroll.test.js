@@ -37,7 +37,8 @@ function withBrowser({ dockTop = 400, dockVisible = true, svgTop = 100 }, fn) {
   globalThis.window = { innerHeight: 700, scrollBy: (o) => { scrolls.push(o); scrolled.y += o.top; } };
   globalThis.document = {
     querySelector: (s) => (s === 'header' ? { getBoundingClientRect: () => ({ bottom: 60 }) } : null),
-    getElementById: (id) => (id === 'keyboard-dock' ? { offsetParent: dockVisible ? {} : null, getBoundingClientRect: () => ({ top: dockTop }) } : null),
+    // like the real fixed-position dock: offsetParent is always null; hidden means a zero-size box
+    getElementById: (id) => (id === 'keyboard-dock' ? { offsetParent: null, hidden: !dockVisible, getBoundingClientRect: () => (dockVisible ? { top: dockTop, height: 700 - dockTop } : { top: 0, height: 0 }) } : null),
   };
   try { return fn({ svg, scrolls }); } finally { delete globalThis.window; delete globalThis.document; }
 }

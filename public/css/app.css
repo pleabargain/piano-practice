@@ -178,3 +178,9 @@ button.big { font-size:1.15em; padding:.6rem 1.2rem; }
 .keyline { display:flex; flex-wrap:wrap; gap:.3rem .5rem; align-items:baseline; }
 .keybadge { background:#e0ecf8; color:#1e3a5f; border-radius:999px; padding:.15rem .7rem; font-size:1.02em; }
 .key-warn { margin-top:.35rem; background:#fff7ed; border:1px solid #fed7aa; color:#9a3412; border-radius:8px; padding:.35rem .6rem; font-size:.92em; }
+/* recording: give the screen to the sheet music and the keyboard */
+body.focus-mode #pr-rec-info, body.focus-mode #pr-feedback, body.focus-mode #pr-keyinfo, body.focus-mode #pr-legend,
+body.focus-mode #fp-result, body.focus-mode #view-freeplay .hint, body.focus-mode #pr-help { display:none !important; }
+body.focus-mode #view-practice .controls > :not(#pr-record):not(:has(#pr-metro)),
+body.focus-mode #view-freeplay .controls > :not(#fp-record):not(:has(#fp-metro)) { display:none !important; }
+body.focus-mode .controls { padding:.4rem .7rem; }

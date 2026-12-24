@@ -577,7 +577,18 @@ $('pr-rec-info').addEventListener('click', guard(async (e) => {
 }));
 
 let recLoopTimer = null;
+// While recording, hide everything but the sheet music, the keyboard, the status line and the
+// Stop and Metronome controls, so the music gets the screen.
+function focusMode(on) {
+  document.body.classList.toggle('focus-mode', on);
+  if (on && !$('view-practice').hidden) {
+    const header = document.querySelector('header');
+    const top = $('pr-status').getBoundingClientRect().top + window.scrollY - (header ? header.getBoundingClientRect().height : 0) - 8;
+    window.scrollTo({ top: Math.max(0, top), behavior: 'smooth' });
+  }
+}
 function cancelRecLoop(message) {
+  focusMode(false);
   clearTimeout(recLoopTimer); recLoopTimer = null;
   $('pr-record').textContent = '● Record'; $('pr-record').classList.remove('on');
   $('pr-status').textContent = message || '';
@@ -601,7 +612,7 @@ async function startRecording({ continuing = false } = {}) {
   const continuous = $('pr-continuous').checked;
   if (!continuing) { mastery.reset(); $('pr-feedback').innerHTML = ''; }
   state.practice.analysis = null; drawPractice();
-  btn.textContent = '■ Stop'; btn.classList.add('on');
+  btn.textContent = '■ Stop'; btn.classList.add('on'); focusMode(true);
   recInfoRecording(piece);
   recorder.start({
     tempo, beatsPerBar: piece.timeSignature[0], countInBeats: countIn, totalBeats: continuous ? undefined : pieceBeats, metronome: () => $('pr-metro').checked, // checked live, so switching it off takes effect immediately
@@ -617,7 +628,7 @@ async function startRecording({ continuing = false } = {}) {
       } else clearLights();
     },
     onStop: guard(async ({ events, startedAt, stoppedMs }) => {
-      btn.textContent = '● Record'; btn.classList.remove('on');
+      btn.textContent = '● Record'; btn.classList.remove('on'); focusMode(false);
       state.practice.staff.clearPlayhead();
       clearLights();
       if (!events.length) {
@@ -793,7 +804,7 @@ $('fp-record').onclick = guard(async () => {
   if (!Number.isInteger(countIn) || countIn < 0 || countIn > 8) throw new ApiClientError('Count-in must be a whole number from 0 to 8 beats.', { hint: 'Change the Count-in box.' });
   const metro = $('fp-metro').checked;
   const len = (ts[0] * 4) / ts[1];
-  btn.textContent = '■ Stop'; btn.classList.add('on');
+  btn.textContent = '■ Stop'; btn.classList.add('on'); focusMode(true);
   const started = performance.now();
   recorder.start({
     tempo, beatsPerBar: ts[0], countInBeats: countIn, totalBeats: undefined, metronome: () => $('fp-metro').checked,
@@ -802,7 +813,7 @@ $('fp-record').onclick = guard(async () => {
       $('fp-status').textContent = counting ? `Count-in… ${Math.ceil(-b)}` : `🎸 Recording your riff · bar ${Math.floor(b / len) + 1} · ${recorder.noteCount()} notes · ${Math.floor(t / 60)}:${String(Math.floor(t % 60)).padStart(2, '0')}. Press Stop when you are done.`;
     },
     onStop: guard(async ({ events, startedAt }) => {
-      btn.textContent = '● Record riff'; btn.classList.remove('on');
+      btn.textContent = '● Record riff'; btn.classList.remove('on'); focusMode(false);
       if (!events.length) {
         $('fp-status').textContent = '';
         throw new MidiError('No notes were captured.', 'Check that your MIDI keyboard is connected (open the MIDI ⚙ menu in the top corner) or play with the computer keys A S D F G H J K.');
