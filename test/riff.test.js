@@ -85,3 +85,17 @@ test('API: read, notate and lesson modes', async (t) => {
   const ts = await app.call('POST', `/recordings/${r.body.id}/riff`, { timeSignature: [7, 8] });
   assert.equal(ts.status, 400);
 });
+
+test('a riff with F natural and Am-G-F-G chords is in C (heard as A minor), not G', () => {
+  // weighted towards G, B and D, but uses F natural and never F#
+  const chords = [[45, [57, 60, 64]], [43, [55, 59, 62]], [41, [53, 57, 60]], [43, [55, 59, 62, 67, 71]]];
+  const ev = [];
+  chords.forEach(([bass, tri], b) => {
+    ev.push({ note: bass, velocity: 80, onMs: b * 2000, offMs: b * 2000 + 1900 });
+    tri.forEach((p, i) => ev.push({ note: p + 12, velocity: 80, onMs: b * 2000 + i * 300, offMs: b * 2000 + 1900 }));
+  });
+  const r = readRiff({ id: 'r', title: 'Riff', tempo: 120, events: ev });
+  assert.deepEqual(r.chords, ['Am', 'G', 'F', 'G']);
+  assert.equal(r.key, 'C');
+  assert.equal(r.mode.name, 'A minor');
+});

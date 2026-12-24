@@ -6,6 +6,7 @@ import { createKeyboard, noteName as keyName } from './keyboard.js';
 import { buildSteps, evaluate, describeStep, describeFeedback } from './playalong.js';
 import { Mastery, recordClean } from './mastery.js';
 import { normalizeSection, sliceSection, sectionLabel, shiftId } from './section.js';
+import { keyInfo } from './keyinfo.js';
 import { loopPosition, splitPasses, passCoverage } from './looprec.js';
 import { practiceChoices, generateBody, choiceTitle, barChords } from './nextlevel.js';
 
@@ -71,7 +72,7 @@ async function showLibrary() {
   $('lib-list').innerHTML = res.items.length ? res.items.map((p) => `
     <div class="card" data-id="${p.id}">
       <h3>${esc(p.title)}</h3>
-      <div class="meta">Key ${esc(p.key)} · ${p.timeSignature.join('/')} · ${p.tempo} BPM · ${p.measures.length} bars</div>
+      <div class="meta">Key <b>${esc(keyLabel(p))}</b> · ${p.timeSignature.join('/')} · ${p.tempo} BPM · ${p.measures.length} bars</div>
       <div>${p.tags.map((t) => `<span class="tag">${esc(t)}</span>`).join('')}</div>
       <div class="meta">${p.chords.slice(0, 8).map((c) => esc(c.symbol)).join(' · ')}</div>
       <div class="actions">
@@ -174,8 +175,29 @@ async function selectPiece(id, recordingId) {
     showAnalysis(a);
   }
   $('pr-section-label').textContent = sectionLabel(currentSection()); $('pr-allbars').hidden = !currentSection();
+  renderKeyInfo(piece);
   drawPractice();
   if (!recordingId && !recorder.active) recInfoIdle();
+}
+
+// ---------- the key: name, key signature, scale, and whether the chords fit it
+const keyLabel = (p) => { const k = keyInfo(p.key, (p.chords || []).map((c) => c.symbol)); return k.heardAs ? `${k.name} (heard as ${k.heardAs})` : k.name; };
+function keyInfoHtml(piece, { fix = false } = {}) {
+  const k = keyInfo(piece.key, (piece.chords || []).map((c) => c.symbol));
+  const warn = k.outside.length
+    ? `<div class="key-warn">⚠ ${k.outside.map(esc).join(', ')} ${k.outside.length > 1 ? 'are' : 'is'} not in ${esc(k.name)}.${k.suggestion ? ` Every chord fits <b>${esc(k.suggestion.also)}</b>.${fix ? ` <button class="small" data-setkey="${esc(k.suggestion.key)}" title="Change the key signature; the notes stay the same">Change key signature to ${esc(keyInfo(k.suggestion.key).name)}</button>` : ''}` : ''}</div>`
+    : '';
+  return `<div class="keyline"><span class="keybadge" title="Scale: ${esc(k.scale)}">🎼 Key: <b>${esc(k.name)}</b></span>${k.heardAs ? ` <span class="meta">heard as <b>${esc(k.heardAs)}</b> (it starts or ends on that chord)</span>` : ''}
+    <span class="meta">· ${esc(k.signature)} · scale ${esc(k.scale)} · relative minor ${esc(k.relativeMinor)}</span></div>${warn}`;
+}
+function renderKeyInfo(piece) {
+  $('pr-keyinfo').innerHTML = keyInfoHtml(piece, { fix: true });
+  const b = $('pr-keyinfo').querySelector('[data-setkey]');
+  if (b) b.onclick = guard(async () => {
+    await api.patch(`/pieces/${piece.id}`, { key: b.dataset.setkey });
+    toast(`Key signature changed to ${b.dataset.setkey}. The notes are unchanged.`);
+    await selectPiece(piece.id);
+  });
 }
 
 function drawPractice() {
@@ -704,7 +726,7 @@ function renderRiff() {
     <div class="score">🎸 ${esc(rec.title)}</div>
     <div class="meta">${about.notes} notes · ${secs.toFixed(1)} s · ${about.bars} bar${about.bars === 1 ? '' : 's'} at ${rec.tempo} BPM in ${about.timeSignature.join('/')}</div>
     <dl class="riff-facts">
-      <dt>Key</dt><dd><select id="fp-key" title="Detected from your notes; change it if it sounds wrong">${keys.map((k) => `<option${k === about.key ? ' selected' : ''}>${esc(k)}</option>`).join('')}</select> <span class="meta">(detected: ${esc(about.key)})</span></dd>
+      <dt>Key</dt><dd><select id="fp-key" title="Detected from your notes; change it if it sounds wrong">${keys.map((k) => `<option${k === about.key ? ' selected' : ''}>${esc(k)}</option>`).join('')}</select> <span class="meta">${esc(keyInfo(about.key, about.chords).name)}${about.mode && about.mode.mode === 'minor' ? `, heard as <b>${esc(about.mode.name)}</b>` : ''} · detected: ${esc(about.key)}</span></dd>
       <dt>Chords</dt><dd class="riff-chords">${about.chords.map((c, i) => `<span class="chip"><small>bar ${i + 1}</small> <b>${esc(c)}</b></span>`).join(' ')}</dd>
       <dt>Rhythm</dt><dd>level ${about.level} (${esc(levelWords[about.level])}) · ${about.figures.slice(0, 3).map((f) => `${esc(f.figure)} ×${f.count}`).join(', ')}</dd>
     </dl>
@@ -889,6 +911,7 @@ function drawDraft() {
   $('gen-result').innerHTML = `<div class="panel"><div class="bar"><div><strong>${esc(piece.title)}</strong>
     <div class="meta">${state.draft.note ? esc(state.draft.note) : source === 'generated' ? `Seed ${meta.seed}` + (meta.weakFiguresTargeted.length ? ` · drills: ${meta.weakFiguresTargeted.map(esc).join(', ')}` : '') : 'Notated from your recording (quantized to eighth notes; chords not detected)'}</div></div>
     <div class="actions">${String(source).startsWith('riff') && riffState.rec ? `<a class="btn" href="#freeplay/${esc(riffState.rec.id)}">← Back to my riff</a>` : ''}<button id="dr-listen">▶ Listen</button><button class="primary" id="dr-save">Save to library &amp; practice</button></div></div>
+    ${keyInfoHtml(piece)}
     <div id="dr-staff" class="staffbox"></div></div>`;
   const staff = renderStaff($('dr-staff'), piece);
   let stop = null;

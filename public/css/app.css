@@ -174,3 +174,7 @@ button.big { font-size:1.15em; padding:.6rem 1.2rem; }
 .riff .seg button { display:flex; flex-direction:column; align-items:flex-start; line-height:1.2; }
 .riff .seg button small { font-size:.75em; opacity:.8; font-weight:normal; }
 .small-label { font-size:.9em; }
+.keyinfo { margin:.6rem 0 .2rem; }
+.keyline { display:flex; flex-wrap:wrap; gap:.3rem .5rem; align-items:baseline; }
+.keybadge { background:#e0ecf8; color:#1e3a5f; border-radius:999px; padding:.15rem .7rem; font-size:1.02em; }
+.key-warn { margin-top:.35rem; background:#fff7ed; border:1px solid #fed7aa; color:#9a3412; border-radius:8px; padding:.35rem .6rem; font-size:.92em; }

@@ -19,6 +19,7 @@ Four starter pieces are created on first run. Data lives in `data/` (git-ignored
 ## Use
 1. **Library**: browse, search, duplicate, delete, or create/edit pieces as JSON.
 2. **Practice** (the main screen: controls, sheet music, and the piano docked at the bottom):
+   - **🎼 Key** (under the controls): the key by name (e.g. *G major*), its key signature (*1 sharp (F♯)*), scale and relative minor, and *heard as A minor* when the music starts or ends on the relative minor chord. If a chord is outside the key it says so and names a key every chord fits, with a button to change the key signature (the notes stay the same). Library cards, Generate drafts and Freeplay riffs show the key too.
    - **MIDI ⚙** (top-right corner) connects your keyboard, shows live status and explains problems. **? Help** has the quick start. The computer keys A S D F G H J K also work.
    - **▶ Listen** plays the piece and lights the keys (blue right hand, purple left hand), the matching notes and the current chord. **Your** keys light green.
    - **🎯 Play along**: the music waits for you. Play each chord to move on. **Any inversion, spacing or octave of the written chord is correct**; the lowest note you hold is the left hand and must be the bass note. Wrong notes light red and are named.

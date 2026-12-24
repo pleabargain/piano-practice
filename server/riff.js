@@ -6,6 +6,8 @@ import { KEYS, SHARP_NAMES, FLAT_NAMES } from './theory.js';
 import { barLength, figureOf } from './rhythm.js';
 import { recordingToPiece } from './convert.js';
 import { generatePiece, validateGenerateParams } from './generate.js';
+import { keyMode, diatonicChords, chordId } from '../public/js/keyinfo.js';
+export { keyMode };
 
 // Krumhansl-Kessler major key profile (index 0 = tonic)
 const MAJOR = [6.35, 2.23, 3.48, 2.33, 4.38, 4.09, 2.52, 5.19, 2.39, 3.66, 2.29, 2.88];
@@ -35,18 +37,35 @@ function pcWeights(events, fromMs, toMs) {
   return w;
 }
 
-export function detectKey(events) {
+const SCALE = [0, 2, 4, 5, 7, 9, 11];
+const pearson = (a, b) => {
+  const ma = a.reduce((x, y) => x + y, 0) / a.length, mb = b.reduce((x, y) => x + y, 0) / b.length;
+  let num = 0, da = 0, db = 0;
+  for (let i = 0; i < a.length; i++) { num += (a[i] - ma) * (b[i] - mb); da += (a[i] - ma) ** 2; db += (b[i] - mb) ** 2; }
+  return da && db ? num / Math.sqrt(da * db) : 0;
+};
+
+// The key signature that fits the notes best. A key loses points for every note outside its scale
+// (an F natural rules out G major, however many G, B and D there are), and, when the chords are
+// known, gains points for every bar whose chord belongs to it.
+export function detectKey(events, chords = []) {
   const w = pcWeights(events, -Infinity, Infinity);
-  if (!w.some((x) => x > 0)) return 'C';
+  const total = w.reduce((a, b) => a + b, 0);
+  if (!total) return 'C';
+  const ids = chords.filter(Boolean).map(chordId);
   let best = 'C';
   let bestScore = -Infinity;
   for (const [key, { pc }] of Object.entries(KEYS)) {
-    let s = 0;
-    for (let i = 0; i < 12; i++) s += w[(pc + i) % 12] * MAJOR[i];
-    if (s > bestScore) { bestScore = s; best = key; }
+    const rotated = w.map((_, i) => w[(pc + i) % 12]);
+    const outside = SCALE.reduce((acc, i) => acc - rotated[i], total) / total;
+    const fit = ids.length ? ids.filter((id) => diatonicChords(key).has(id)).length / ids.length : 0;
+    const score = pearson(rotated, MAJOR) - 3 * outside + 0.6 * fit;
+    if (score > bestScore) { bestScore = score; best = key; }
   }
   return best;
 }
+
+
 
 // The chord that best explains a bar: its notes should sound long, other notes little, and the
 // lowest note is a strong hint for the root. Chords that belong to the key win ties.
@@ -96,14 +115,24 @@ export function readRiff(rec, { timeSignature = [4, 4], key, align = 'bar', titl
   const len = barLength(timeSignature);
   const beatMs = 60000 / rec.tempo;
   const events = alignRiff(rec.events, beatMs, len, align);
-  const k = key || detectKey(events);
-  const piece = recordingToPiece({ ...rec, events }, { timeSignature, key: k, title: title || `${rec.title || 'Riff'} (as played)` });
   const barMs = beatMs * len;
-  const chords = [];
-  for (let b = 0; b < piece.measures.length; b++) {
-    const c = detectChord(events, b * barMs, (b + 1) * barMs, k);
-    chords.push(c || chords[chords.length - 1] || null);
+  const lastOn = Math.max(...events.map((e) => e.onMs));
+  const barCount = Math.max(1, Math.ceil((lastOn / beatMs + 0.5) / len));
+  const chordsIn = (k) => {
+    const out = [];
+    for (let b = 0; b < barCount; b++) out.push(detectChord(events, b * barMs, (b + 1) * barMs, k) || out[out.length - 1] || null);
+    return out;
+  };
+  // the notes suggest a key, the chords then confirm or correct it
+  let k = key || detectKey(events);
+  let chords = chordsIn(k);
+  if (!key) {
+    const better = detectKey(events, chords);
+    if (better !== k) { k = better; chords = chordsIn(k); }
   }
+  const piece = recordingToPiece({ ...rec, events }, { timeSignature, key: k, title: title || `${rec.title || 'Riff'} (as played)` });
+  while (chords.length < piece.measures.length) chords.push(chords[chords.length - 1] || null);
+  chords.length = piece.measures.length;
   const first = chords.find(Boolean) || k;
   const perBar = chords.map((c) => c || first);
   // chord symbols on the sheet music only where the chord changes
@@ -116,7 +145,7 @@ export function readRiff(rec, { timeSignature = [4, 4], key, align = 'bar', titl
     figMap.set(f, (figMap.get(f) || 0) + 1);
   }
   const figures = [...figMap].map(([figure, count]) => ({ figure, count })).sort((a, b) => b.count - a.count);
-  return { key: k, timeSignature, bars: piece.measures.length, chords: perBar, level: riffLevel(piece), figures, notes: rec.events.length, piece };
+  return { key: k, mode: keyMode(k, perBar), timeSignature, bars: piece.measures.length, chords: perBar, level: riffLevel(piece), figures, notes: rec.events.length, piece };
 }
 
 /**
@@ -133,7 +162,7 @@ export function riffLesson(riff, { difficulty, bars, tempo, seed, title } = {}) 
   const most = riff.figures.length ? riff.figures[0].count : 1;
   const favour = riff.figures.map((f) => ({ figure: f.figure, score: Math.round(100 - 90 * (f.count / most)) }));
   const { piece, meta } = generatePiece(params, favour);
-  piece.title = (title || `Lesson from riff: ${riff.chords.filter((c, i, a) => i === 0 || c !== a[i - 1]).slice(0, 6).join(' ')} in ${riff.key}, level ${level}`).slice(0, 100);
+  piece.title = (title || `Lesson from riff: ${riff.chords.filter((c, i, a) => i === 0 || c !== a[i - 1]).slice(0, 6).join(' ')} in ${riff.mode ? riff.mode.name : riff.key}, level ${level}`).slice(0, 100);
   piece.tags = ['generated', `level-${level}`, 'from-riff'];
   return { piece, meta: { ...meta, riffRhythms: meta.weakFiguresTargeted, weakFiguresTargeted: [] } };
 }
