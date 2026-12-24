@@ -147,3 +147,19 @@ label.loop { flex-wrap:wrap; max-width:100%; }
 .nextpiece .seg { display:flex; flex-wrap:wrap; gap:.4rem; margin-top:.35rem; }
 .nextpiece .seg button { display:flex; flex-direction:column; align-items:flex-start; line-height:1.2; }
 .nextpiece .seg button small { font-size:.75em; opacity:.8; font-weight:normal; }
+.section-shade { fill:#fde68a; opacity:.35; }
+label.bars .range { display:inline-flex; gap:.3rem; align-items:center; white-space:nowrap; }
+label.bars input { width:4.2em; }
+label.bars .meta { margin-left:.4rem; }
+.chords-played .tablewrap { overflow-x:auto; }
+.chords-played table { width:100%; border-collapse:collapse; margin:.5rem 0; }
+.chords-played th, .chords-played td { text-align:left; vertical-align:top; padding:.35rem .5rem; border-bottom:1px solid #e5e7eb; font-size:.92em; }
+.chords-played tr.v-ok .vstatus { color:#1f9d55; }
+.chords-played tr.v-inv .vstatus { color:#2563eb; }
+.chords-played tr.v-oct .vstatus { color:#b45309; }
+.chords-played tr.v-bad .vstatus { color:#dc2626; font-weight:600; }
+.chords-played .vstatus { font-weight:600; margin-right:.3rem; }
+.chip { display:inline-block; padding:.05rem .45rem; border-radius:999px; font-size:.82em; margin:.1rem .1rem 0 0; background:#f3f4f6; }
+.chip.bad { background:#fee2e2; color:#991b1b; }
+.chip.oct { background:#fef3c7; color:#92400e; }
+.barchart [data-loopbar] { cursor:pointer; }

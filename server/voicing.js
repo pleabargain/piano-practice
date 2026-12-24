@@ -1,0 +1,122 @@
+// "Chords you played": for every moment where the music starts a chord (or a note), compare the
+// keys that were written with the keys that were played. Names the inversion of each, and flags
+// wrong keys (a different note name), wrong octaves (right note name, different key) and misses.
+import { parseChord } from './theory.js';
+import { pcName } from '../public/js/playalong.js';
+
+const INVERSIONS = ['root position', '1st inversion', '2nd inversion', '3rd inversion'];
+
+export const noteLabel = (p, key) => `${pcName(p % 12, key)}${Math.floor(p / 12) - 1}`;
+
+function chordTones(symbol) {
+  try { const { rootPc, intervals } = parseChord(symbol); return intervals.map((i) => (rootPc + i) % 12); } catch { return null; }
+}
+
+// Inversion of a set of keys for a chord: decided by which chord tone is lowest.
+// null when there are fewer than 2 keys, or the keys are not all notes of the chord.
+export function inversionOf(pitches, symbol) {
+  const tones = chordTones(symbol);
+  const ps = [...new Set(pitches)].sort((a, b) => a - b);
+  if (!tones || ps.length < 2 || !ps.every((p) => tones.includes(p % 12))) return null;
+  return INVERSIONS[tones.indexOf(ps[0] % 12)] || null;
+}
+
+function octaveWords(written, played) {
+  const n = Math.round((played - written) / 12);
+  const size = Math.abs(n) === 1 ? 'an octave' : `${Math.abs(n)} octaves`;
+  return `${size} ${n > 0 ? 'higher' : 'lower'}`;
+}
+
+/**
+ * piece: the piece (or section) analysed, bars numbered from 1.
+ * results: the analysis' expected notes [{bar, hand, pitch, beat (absolute), beatInBar, status, playedNote?}]
+ * extras: played keys no written note claimed [{note, beat (absolute)}]
+ * chordAt(bar, beatInBar): the chord in effect
+ * off: bars before the section (reported bar numbers are for the full piece)
+ * Returns { chords: [...rows], summary, feedback: [strings] }
+ */
+export function chordReport(piece, results, extras, chordAt, off = 0) {
+  const key = piece.key;
+  const groups = new Map();
+  for (const r of results) {
+    const k = `${r.bar}:${r.beatInBar}`;
+    if (!groups.has(k)) groups.set(k, { bar: r.bar, beat: r.beatInBar, abs: r.beat, notes: [] });
+    groups.get(k).notes.push(r);
+  }
+  const rows = [];
+  for (const g of [...groups.values()].sort((a, b) => a.abs - b.abs)) {
+    const c = chordAt(g.bar, g.beat);
+    const symbol = c ? c.symbol : null;
+    const notes = g.notes.map((r) => {
+      const played = r.status === 'missed' ? null : (r.playedNote ?? r.pitch);
+      const result = played === null ? 'missed' : played === r.pitch ? 'exact' : played % 12 === r.pitch % 12 ? 'octave' : 'wrong';
+      return {
+        hand: r.hand, written: r.pitch, writtenName: noteLabel(r.pitch, key), played, playedName: played === null ? null : noteLabel(played, key), result,
+        ...(result === 'octave' ? { octave: octaveWords(r.pitch, played) } : {}),
+      };
+    }).sort((a, b) => a.written - b.written);
+    const near = extras.filter((e) => Math.abs(e.beat - g.abs) <= 0.25);
+    const tones = symbol ? chordTones(symbol) : null;
+    const extra = near.map((e) => ({ played: e.note, playedName: noteLabel(e.note, key), inChord: !!tones && tones.includes(e.note % 12) }));
+    const hand = (h, field) => notes.filter((n) => n.hand === h && n[field] !== null).map((n) => n[field]).sort((a, b) => a - b);
+    const writtenTreble = hand('treble', 'written');
+    const playedTreble = hand('treble', 'played');
+    const row = {
+      bar: g.bar + off, beat: g.beat, symbol,
+      written: { treble: writtenTreble.map((p) => noteLabel(p, key)), bass: hand('bass', 'written').map((p) => noteLabel(p, key)), inversion: symbol ? inversionOf(writtenTreble, symbol) : null },
+      played: { treble: playedTreble.map((p) => noteLabel(p, key)), bass: hand('bass', 'played').map((p) => noteLabel(p, key)), inversion: symbol ? inversionOf(playedTreble, symbol) : null },
+      notes, extra,
+    };
+    const wrong = notes.filter((n) => n.result === 'wrong').length + extra.filter((e) => !e.inChord).length;
+    const missed = notes.filter((n) => n.result === 'missed').length;
+    const octave = notes.filter((n) => n.result === 'octave').length;
+    const otherInversion = !!(row.written.inversion && row.played.inversion && row.written.inversion !== row.played.inversion);
+    row.status = wrong ? 'wrong keys' : missed ? 'missed' : otherInversion ? 'other inversion' : octave ? 'wrong octave' : extra.length ? 'extra keys' : 'as written';
+    // rows where only a held left-hand note repeats are listed only when something went wrong
+    if (writtenTreble.length || row.status !== 'as written') rows.push(row);
+  }
+
+  const allNotes = rows.flatMap((r) => r.notes);
+  const summary = {
+    chords: rows.length,
+    asWritten: rows.filter((r) => r.status === 'as written').length,
+    otherInversion: rows.filter((r) => r.status === 'other inversion').length,
+    wrongKeys: allNotes.filter((n) => n.result === 'wrong').length + rows.flatMap((r) => r.extra).filter((e) => !e.inChord).length,
+    wrongOctave: allNotes.filter((n) => n.result === 'octave').length,
+    // octave slips that are not just part of playing a different inversion (e.g. the left hand an octave up)
+    wrongOctaveOutsideInversion: rows.flatMap((r) => r.notes.filter((n) => n.result === 'octave' && !(r.status === 'other inversion' && n.hand === 'treble'))).length,
+    missed: allNotes.filter((n) => n.result === 'missed').length,
+    extra: rows.flatMap((r) => r.extra).length,
+  };
+
+  const where = (list) => {
+    const bars = [...new Set(list.map((r) => r.bar))];
+    return `${bars.length > 1 ? 'bars' : 'bar'} ${bars.length > 1 ? `${bars.slice(0, -1).join(', ')} and ${bars[bars.length - 1]}` : bars[0]}`;
+  };
+  const feedback = [];
+  if (rows.length) {
+    if (summary.wrongKeys === 0 && summary.missed === 0) feedback.push('Right keys: every note you played belongs to the written chord.');
+    const wrongRows = rows.filter((r) => r.notes.some((n) => n.result === 'wrong') || r.extra.some((e) => !e.inChord));
+    if (wrongRows.length) {
+      const r = wrongRows[0];
+      const n = r.notes.find((x) => x.result === 'wrong');
+      const e = r.extra.find((x) => !x.inChord);
+      const example = n ? `${n.playedName} instead of ${n.writtenName}` : `${e.playedName}, which is not in ${r.symbol}`;
+      feedback.push(`Wrong keys in ${where(wrongRows)} (bar ${r.bar}: ${example}). Find the chord's notes slowly before playing in time.`);
+    }
+    const missRows = rows.filter((r) => r.notes.some((n) => n.result === 'missed'));
+    if (missRows.length) feedback.push(`Missed notes in ${where(missRows)}.`);
+    const invRows = rows.filter((r) => r.written.inversion && r.played.inversion && r.written.inversion !== r.played.inversion);
+    if (invRows.length) {
+      const r = invRows[0];
+      feedback.push(`Different inversion in ${where(invRows)}: e.g. ${r.symbol} as ${r.played.inversion} (${r.played.treble.join('-')}) instead of the written ${r.written.inversion} (${r.written.treble.join('-')}). The right notes; Record scores the written keys, Play along accepts any inversion.`);
+    }
+    for (const h of ['bass', 'treble']) {
+      const oct = rows.filter((r) => r.notes.some((n) => n.hand === h && n.result === 'octave') && !(h === 'treble' && invRows.includes(r)));
+      if (!oct.length) continue;
+      const n = oct[0].notes.find((x) => x.hand === h && x.result === 'octave');
+      feedback.push(`${h === 'bass' ? 'Left' : 'Right'} hand in the wrong octave in ${where(oct)}: e.g. ${n.writtenName} played as ${n.playedName} (${n.octave}).`);
+    }
+  }
+  return { chords: rows, summary, feedback };
+}

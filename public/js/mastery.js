@@ -14,3 +14,23 @@ export class Mastery {
   isMastered(target) { return this.streak >= target; }
   dots(target) { return Array.from({ length: target }, (_, k) => (k < Math.min(this.streak, target) ? '●' : '○')).join(' '); }
 }
+
+// Is a recorded take a clean run? Timing (score >= pass mark), keys (no wrong keys), notes (none
+// missed) and chords (every chord complete; with shape 'written' also the written inversion and
+// octave) must all be right. Returns { clean, reasons: [what still needs work] }.
+export function recordClean(analysis, { pass, shape = 'any' }) {
+  const s = analysis.summary;
+  const v = (analysis.voicing && analysis.voicing.summary) || null;
+  const reasons = [];
+  const plural = (n, word) => `${n} ${word}${n === 1 ? '' : 's'}`;
+  if (s.overall < pass) reasons.push(`score ${s.overall}% (needs ${pass}%)`);
+  const wrong = v ? v.wrongKeys : s.wrong;
+  if (wrong) reasons.push(plural(wrong, 'wrong key'));
+  if (s.missed) reasons.push(plural(s.missed, 'missed note'));
+  if (shape === 'written' && v) {
+    if (v.otherInversion) reasons.push(`${plural(v.otherInversion, 'chord')} in another inversion`);
+    const octave = v.wrongOctaveOutsideInversion ?? v.wrongOctave;
+    if (octave) reasons.push(`${plural(octave, 'key')} in the wrong octave`);
+  }
+  return { clean: reasons.length === 0, reasons };
+}

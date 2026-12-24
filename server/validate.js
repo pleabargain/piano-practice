@@ -121,6 +121,17 @@ export function validateRecording(input) {
   if (typeof out.startedAt !== 'string' || Number.isNaN(Date.parse(out.startedAt))) p.bad('startedAt', 'must be an ISO 8601 date string.');
   out.notes = input.notes ?? '';
   if (typeof out.notes !== 'string' || out.notes.length > 1000) p.bad('notes', 'must be a string of 1000 characters or fewer.');
+  // a take of a few bars: events are measured from the first beat of fromBar
+  if (input.section !== undefined && input.section !== null) {
+    const s = input.section;
+    if (!isObj(s)) p.bad('section', `must be an object {fromBar, toBar} or null (got ${show(s)}).`);
+    else {
+      if (!Number.isInteger(s.fromBar) || s.fromBar < 1) p.bad('section.fromBar', `must be a whole bar number from 1 (got ${show(s.fromBar)}).`);
+      if (!Number.isInteger(s.toBar) || s.toBar < 1) p.bad('section.toBar', `must be a whole bar number from 1 (got ${show(s.toBar)}).`);
+      else if (Number.isInteger(s.fromBar) && s.toBar < s.fromBar) p.bad('section.toBar', `must be at or after fromBar ${s.fromBar} (got ${s.toBar}).`);
+      out.section = { fromBar: s.fromBar, toBar: s.toBar };
+    }
+  }
 
   const evs = input.events;
   if (!Array.isArray(evs)) { p.bad('events', 'is required: an array of {note, velocity, onMs, offMs}. onMs is measured from the first beat of bar 1.'); out.events = []; }

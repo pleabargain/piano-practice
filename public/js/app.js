@@ -4,7 +4,8 @@ import { NoteInput, Recorder, MidiError, KEYBOARD_HELP, playPiece, audioCtx, ton
 import { Metronome } from './metronome.js';
 import { createKeyboard, noteName as keyName } from './keyboard.js';
 import { buildSteps, evaluate, describeStep, describeFeedback } from './playalong.js';
-import { Mastery } from './mastery.js';
+import { Mastery, recordClean } from './mastery.js';
+import { normalizeSection, sliceSection, sectionLabel, shiftId } from './section.js';
 import { loopPosition, splitPasses, passCoverage } from './looprec.js';
 import { practiceChoices, generateBody, choiceTitle, barChords } from './nextlevel.js';
 
@@ -157,12 +158,19 @@ async function selectPiece(id, recordingId) {
   $('pr-tempo').value = piece.tempo;
   $('pr-count').value = piece.timeSignature[0];
   $('pr-feedback').innerHTML = '';
+  if (!recordingId || state.practice.sectionPiece !== id) { $('pr-from').value = ''; $('pr-to').value = ''; }
+  state.practice.sectionPiece = id;
+  $('pr-from').max = $('pr-to').max = piece.measures.length; $('pr-to').placeholder = piece.measures.length;
   if (recordingId) {
-    const a = await api.get(`/recordings/${recordingId}/analysis`);
+    let a = await api.get(`/recordings/${recordingId}/analysis`);
+    // analyses stored before the "Chords you played" report existed are analysed again once
+    if (!a.voicing) a = await api.post(`/recordings/${recordingId}/analyze`, {});
     state.practice.analysis = a;
     $('pr-tempo').value = a.tempo;
+    if (a.section) { $('pr-from').value = a.section.fromBar; $('pr-to').value = a.section.toBar; }
     showAnalysis(a);
   }
+  $('pr-section-label').textContent = sectionLabel(currentSection()); $('pr-allbars').hidden = !currentSection();
   drawPractice();
   if (!recordingId && !recorder.active) recInfoIdle();
 }
@@ -173,7 +181,39 @@ function drawPractice() {
   const status = {};
   if (analysis) for (const n of analysis.notes) status[statusKey(n.bar, n.hand, n.index, n.pitch)] = n.status;
   $('pr-legend').hidden = !analysis;
-  state.practice.staff = renderStaff($('pr-staff'), piece, { status });
+  state.practice.staff = renderStaff($('pr-staff'), piece, { status, section: currentSection() });
+}
+
+// ---------- practising some bars: the "stage" is the piece or section being played right now
+function currentSection() {
+  const piece = state.practice.piece;
+  return piece ? normalizeSection($('pr-from').value, $('pr-to').value, piece.measures.length) : null;
+}
+// what a run plays: the section as its own piece (bars from 1) plus how far to shift it on the sheet music
+const stage = { off: 0, section: null };
+function beginStage() {
+  const full = state.practice.piece;
+  if (!full) throw new ApiClientError('Choose a piece first.', { hint: 'Pick one from the Piece menu.' });
+  const section = currentSection();
+  Object.assign(stage, { off: section ? section.fromBar - 1 : 0, section });
+  return sliceSection(full, section);
+}
+const stageChord = (c) => (c ? c.src || `${c.bar + stage.off}:${c.beat}` : null);
+function stageLight(ids, chord) { state.practice.staff.setActive(new Set([...ids].map((i) => shiftId(i, stage.off))), stageChord(chord)); }
+function stagePlayhead(barIdx, beat) { state.practice.staff.setPlayhead(barIdx + stage.off, beat); }
+function setSection(from, to) {
+  $('pr-from').value = from ?? ''; $('pr-to').value = to ?? '';
+  onSectionChange();
+}
+function onSectionChange() {
+  const piece = state.practice.piece;
+  if (!piece) return;
+  const s = currentSection();
+  $('pr-from').value = s ? s.fromBar : ''; $('pr-to').value = s ? s.toBar : '';
+  $('pr-section-label').textContent = sectionLabel(s);
+  $('pr-allbars').hidden = !s;
+  mastery.reset();
+  drawPractice();
 }
 
 $('pr-piece').addEventListener('change', guard(async () => { location.hash = `#practice/${$('pr-piece').value}`; }));
@@ -188,11 +228,40 @@ function showAnalysis(a) {
         <ul>${a.feedback.map((f) => `<li>${esc(f)}</li>`).join('')}</ul>
         ${nextPieceHtml()}</div>
       <div class="panel"><strong>Accuracy per bar</strong>
-        <div class="barchart" style="margin-bottom:22px">${a.bars.map((b) => `<div style="height:${Math.max(3, ((b.accuracy ?? 0) / maxBar) * 100)}%;${(b.accuracy ?? 0) < 70 ? 'background:#dc2626' : ''}" title="Bar ${b.bar}: ${b.accuracy ?? '-'}%"><small>${b.bar}</small></div>`).join('')}</div>
+        <div class="barchart" style="margin-bottom:22px">${a.bars.map((b) => `<div data-loopbar="${b.bar}" style=""height:${Math.max(3, ((b.accuracy ?? 0) / maxBar) * 100)}%;${(b.accuracy ?? 0) < 70 ? 'background:#dc2626' : ''}" title="Bar ${b.bar}: ${b.accuracy ?? '-'}%. Click to loop this bar."><small>${b.bar}</small></div>`).join('')}</div>
         <strong>Rhythm figures (weakest first)</strong>
         <table>${a.figures.slice(0, 6).map((f) => `<tr><td>${esc(f.figure)}</td><td>${f.count}×</td><td>${f.score}%</td><td><button class="small" data-fig="${esc(f.figure)}" title="Real pieces that use this rhythm">🎼 Pieces</button></td></tr>`).join('')}</table></div>
-    </div>`;
+    </div>
+    ${chordsPlayedHtml(a)}`;
+  for (const el of document.querySelectorAll('#pr-feedback [data-loopbar]')) {
+    el.onclick = () => { const n = Number(el.dataset.loopbar); setSection(n, n); $('pr-loop').checked = true; toast(`Looping bar ${n}: press Record or Play along.`); window.scrollTo({ top: 0, behavior: 'smooth' }); };
+  }
   for (const b of document.querySelectorAll('#pr-feedback [data-next]')) b.onclick = guard(() => makeNextPiece(b.dataset.next, a.recordingId));
+}
+
+// ---------- "Chords you played": written vs played keys and inversion for every chord
+const VOICING_CLASS = { 'as written': 'ok', 'other inversion': 'inv', 'wrong octave': 'oct', 'extra keys': 'oct', 'wrong keys': 'bad', missed: 'bad' };
+function chordsPlayedHtml(a) {
+  const v = a.voicing;
+  if (!v || !v.chords.length) return '';
+  const s = v.summary;
+  const keys = (list) => (list.length ? list.join(' ') : '–');
+  const shape = (side) => `${side.inversion ? `<b>${esc(side.inversion)}</b><br>` : ''}RH ${esc(keys(side.treble))}${side.bass.length ? ` · LH ${esc(keys(side.bass))}` : ''}`;
+  const issues = (c) => [
+    ...c.notes.filter((n) => n.result === 'wrong').map((n) => `<span class="chip bad">✗ ${esc(n.playedName)} instead of ${esc(n.writtenName)}</span>`),
+    ...c.notes.filter((n) => n.result === 'missed').map((n) => `<span class="chip bad">${n.hand === 'bass' ? 'LH' : 'RH'} ${esc(n.writtenName)} not played</span>`),
+    ...c.notes.filter((n) => n.result === 'octave' && !(c.status === 'other inversion' && n.hand === 'treble')).map((n) => `<span class="chip oct">${n.hand === 'bass' ? 'LH' : 'RH'} ${esc(n.writtenName)} → ${esc(n.playedName)} (${esc(n.octave)})</span>`),
+    ...c.extra.map((e) => `<span class="chip ${e.inChord ? 'oct' : 'bad'}">extra ${esc(e.playedName)}${e.inChord ? '' : ' (not in chord)'}</span>`),
+  ].join(' ');
+  const rows = v.chords.map((c) => `<tr class="v-${VOICING_CLASS[c.status] || 'ok'}">
+    <td>${c.bar}<span class="meta">·${c.beat + 1}</span></td><td><b>${esc(c.symbol || '–')}</b></td>
+    <td>${shape(c.written)}</td><td>${shape(c.played)}</td>
+    <td><span class="vstatus">${esc(c.status)}</span> ${issues(c)}</td>
+    <td><button class="small" data-loopbar="${c.bar}" title="Practise only bar ${c.bar} until it is mastered">🔁 Bar ${c.bar}</button></td></tr>`).join('');
+  return `<div class="panel chords-played"><strong>Chords you played</strong>
+    <div class="meta">${s.chords} chords · ${s.asWritten} as written · ${s.otherInversion} in another inversion · ${s.wrongKeys} wrong key${s.wrongKeys === 1 ? '' : 's'} · ${s.wrongOctaveOutsideInversion ?? s.wrongOctave} key${(s.wrongOctaveOutsideInversion ?? s.wrongOctave) === 1 ? '' : 's'} in the wrong octave · ${s.missed} missed</div>
+    <div class="tablewrap"><table><tr><th>Bar·beat</th><th>Chord</th><th>Written</th><th>You played</th><th>Result</th><th></th></tr>${rows}</table></div>
+    <div class="meta">Inversion = which chord note is lowest in your right hand (root position, 1st inversion = 3rd lowest, 2nd inversion = 5th lowest). RH right hand, LH left hand.</div></div>`;
 }
 
 // ---------- after a take: an easier, same-level or harder piece that drills the same weak spots
@@ -258,11 +327,11 @@ function lightAt(piece, evs, b, announce) {
     if (b >= e.start - 1e-6 && b < e.end - 1e-6) { ids.add(e.id); for (const p of e.pitches) { pitches.set(p, e.hand); words[e.hand].add(p); } }
   }
   const chord = chordAt(piece, b);
-  state.practice.staff.setActive(ids, chord ? `${chord.bar}:${chord.beat}` : null);
+  stageLight(ids, chord);
   piano.setGuide(pitches);
   if (announce) {
     const names = (set) => [...set].sort((x, y) => x - y).map(keyName).join(' ');
-    const bar = Math.floor(b / barLen(piece)) + 1;
+    const bar = Math.floor(b / barLen(piece)) + 1 + stage.off;
     $('pr-status').textContent = `Bar ${bar}${chord ? ` · chord ${chord.symbol}` : ''}${words.treble.size ? ` · right hand: ${names(words.treble)}` : ''}${words.bass.size ? ` · left hand: ${names(words.bass)}` : ''}`;
   }
 }
@@ -274,13 +343,15 @@ function clearLights() {
 
 // ---------- mastery (shared by Record, Play-along and Listen)
 const mastery = new Mastery();
-const loopSettings = () => ({ loop: $('pr-loop').checked, target: Number($('pr-master').value), pass: Number($('pr-pass').value) });
+const loopSettings = () => ({ loop: $('pr-loop').checked, target: Number($('pr-master').value), pass: Number($('pr-pass').value), shape: $('pr-shape').value });
+const cleanRule = (pass, shape) => `score ≥ ${pass}%, no wrong keys, no missed notes${shape === 'written' ? ', chords as written' : ''}`;
+const runDetail = (a, reasons) => (reasons.length ? `score ${a.summary.overall}%; still to fix: ${reasons.join(', ')}` : `score ${a.summary.overall}%, right keys and chords`);
 function masteryCard({ clean, detail, rule, note }) {
   const { target } = loopSettings();
   const done = mastery.isMastered(target);
   const last = mastery.history[mastery.history.length - 1];
   return `<div class="panel mastery"><div class="score">${done ? '🎉 Mastered!' : clean ? '✅ Clean run' : '👍 Keep going'}</div>
-    <div class="meta">Run ${last.run}: ${esc(detail)} · clean runs in a row: <span class="dots">${mastery.dots(target)}</span> (goal ${target}, ${esc(rule)})</div>
+    <div class="meta">${stage.section ? `<b>${esc(sectionLabel(stage.section))}</b> · ` : ''}Run ${last.run}: ${esc(detail)} · clean runs in a row: <span class="dots">${mastery.dots(target)}</span> (goal ${target}, ${esc(rule)})</div>
     <div class="meta">History: ${mastery.history.map((h) => `run ${h.run}: ${h.clean ? 'clean' : 'not yet'} (${esc(h.label)})`).join(' · ')}</div>
     <p>${done ? 'You played it cleanly ' + target + ' times in a row. Try a harder level or a faster tempo.' : note ? esc(note) : loopSettings().loop ? 'Looping: the next run starts automatically. Press the button again to stop.' : 'Loop is off: press the button for another run, or turn on 🔁 Loop until mastered.'}</p></div>`;
 }
@@ -291,19 +362,17 @@ const along = { active: false, steps: [], i: 0, fresh: new Set(), runSlips: 0, r
 function alongShow(msg) {
   const step = along.steps[along.i];
   const piece = state.practice.piece;
-  state.practice.staff.setPlayhead(step.bar - 1, step.beat);
-  state.practice.staff.setActive(new Set(step.ids), step.chordKey);
+  stagePlayhead(step.bar - 1, step.beat);
+  stageLight(step.ids, step.chord);
   piano.setGuide($('pr-guide').checked ? step.pitches : new Map());
   $('pr-status').innerHTML = `<span class="step">Step ${along.i + 1} of ${along.steps.length}</span> ${esc(describeStep(step, piece.key))}${msg ? `<div class="sub">${esc(msg)}</div>` : '<div class="sub">Play the keys and hold them together. Any inversion or octave is fine.</div>'}`;
   $('pr-progress').firstElementChild.style.width = `${(along.i / along.steps.length) * 100}%`;
 }
 
 function alongStart(fresh = true) {
-  const piece = state.practice.piece;
-  if (!piece) throw new ApiClientError('Choose a piece first.', { hint: 'Pick one from the Piece menu.' });
   if (recorder.active) throw new ApiClientError('A recording is in progress.', { hint: 'Press Stop first.' });
   if (listening) listening();
-  along.steps = buildSteps(piece);
+  along.steps = buildSteps(beginStage());
   if (!along.steps.length) throw new ApiClientError('This piece has no notes to play along with.', { hint: 'Choose a piece that has notes.' });
   if (fresh) { mastery.reset(); $('pr-feedback').innerHTML = ''; }
   Object.assign(along, { active: true, i: 0, runSlips: 0 });
@@ -355,7 +424,7 @@ $('pr-along').onclick = guard(async () => { if (along.active) alongStop(); else 
 let listening = null;
 let listenStopped = false;
 function startListen() {
-  const piece = { ...state.practice.piece, tempo: Number($('pr-tempo').value) };
+  const piece = { ...beginStage(), tempo: Number($('pr-tempo').value) };
   if (!(piece.tempo >= 20 && piece.tempo <= 300)) throw new ApiClientError('Tempo must be between 20 and 300 BPM.', { hint: 'Change the Tempo box.' });
   const evs = schedule(piece);
   const len = barLen(piece);
@@ -363,7 +432,7 @@ function startListen() {
   label();
   listening = playPiece(piece, {
     metronome: () => $('pr-metro').checked,
-    onBeat: (b) => { state.practice.staff.setPlayhead(Math.floor(b / len), b % len); lightAt(piece, evs, b, true); },
+    onBeat: (b) => { stagePlayhead(Math.floor(b / len), b % len); lightAt(piece, evs, b, true); },
     onDone: () => {
       listening = null; state.practice.staff.clearPlayhead(); clearLights(); $('pr-status').textContent = '';
       if (loopSettings().loop && !listenStopped) { try { startListen(); return; } catch (e) { showError(e); } }
@@ -493,8 +562,10 @@ async function startRecording({ continuing = false } = {}) {
   const btn = $('pr-record');
   if (listening) { listenStopped = true; listening(); }
   if (along.active) alongStop();
-  const piece = state.practice.piece;
-  if (!piece) throw new ApiClientError('Choose a piece before recording.', { hint: 'Pick one from the Piece menu.' });
+  const full = state.practice.piece;
+  if (!full) throw new ApiClientError('Choose a piece before recording.', { hint: 'Pick one from the Piece menu.' });
+  const piece = beginStage();
+  const section = stage.section;
   const tempo = Number($('pr-tempo').value);
   const countIn = Number($('pr-count').value);
   if (!(tempo >= 20 && tempo <= 300)) throw new ApiClientError('Tempo must be between 20 and 300 BPM.', { hint: 'Change the Tempo box.' });
@@ -513,10 +584,10 @@ async function startRecording({ continuing = false } = {}) {
       const c = $('rec-count'); if (c) c.textContent = recorder.noteCount();
       const pos = continuous ? loopPosition(b, pieceBeats) : { pass: 0, beat: b };
       $('pr-status').textContent = counting ? `Count-in… ${Math.ceil(-b)}`
-        : continuous ? `♾ Looping, time through ${pos.pass + 1}: bar ${Math.floor(pos.beat / len) + 1}. Keep playing; press Stop when you are done.`
-        : `Recording${mastery.runs ? ` (run ${mastery.runs + 1})` : ''}: bar ${Math.min(piece.measures.length, Math.floor(b / len) + 1)}`;
+        : continuous ? `♾ Looping${section ? ` ${sectionLabel(section).toLowerCase()}` : ''}, time through ${pos.pass + 1}: bar ${Math.floor(pos.beat / len) + 1 + stage.off}. Keep playing; press Stop when you are done.`
+        : `Recording${mastery.runs ? ` (run ${mastery.runs + 1})` : ''}: bar ${Math.min(piece.measures.length, Math.floor(b / len) + 1) + stage.off}${!section ? '' : section.fromBar === section.toBar ? ' (just this bar)' : ` of ${sectionLabel(section).toLowerCase()}`}`;
       if (!counting) {
-        state.practice.staff.setPlayhead(Math.floor(pos.beat / len), pos.beat % len);
+        stagePlayhead(Math.floor(pos.beat / len), pos.beat % len);
         if ($('pr-guide').checked) lightAt(piece, recEvs, pos.beat, false);
       } else clearLights();
     },
@@ -528,21 +599,21 @@ async function startRecording({ continuing = false } = {}) {
         $('pr-status').textContent = ''; recInfoIdle();
         throw new MidiError('No notes were captured.', 'Check that your MIDI keyboard is connected (open the MIDI ⚙ menu in the top corner) or play with the computer keys A S D F G H J K, and that you started playing after the count-in.');
       }
-      if (continuous) { await finishLoopTake({ piece, tempo, startedAt, events, stoppedMs, pieceBeats }); return; }
+      if (continuous) { await finishLoopTake({ piece: full, section, tempo, startedAt, events, stoppedMs, pieceBeats }); return; }
       $('pr-status').textContent = 'Saving and analyzing…';
-      const rec = await api.post('/recordings', { title: `Take ${new Date().toLocaleString()}`, pieceId: piece.id, tempo, startedAt, events });
+      const rec = await api.post('/recordings', { title: `Take ${new Date().toLocaleString()}${section ? ` · ${sectionLabel(section).toLowerCase()}` : ''}`, pieceId: full.id, tempo, startedAt, events, section });
       const a = await api.post(`/recordings/${rec.id}/analyze`, {});
       state.practice.analysis = a;
       $('pr-status').textContent = `Score: ${a.summary.overall}%`;
       drawPractice(); showAnalysis(a);
-      recInfoSaved(rec, piece, a);
-      history.replaceState(null, '', `#practice/${piece.id}/recording/${rec.id}`);
+      recInfoSaved(rec, full, a);
+      history.replaceState(null, '', `#practice/${full.id}/recording/${rec.id}`);
 
-      // mastery: a run is clean when the score reaches the pass mark
-      const { loop, target, pass } = loopSettings();
-      const clean = a.summary.overall >= pass;
+      // mastery: a run is clean when timing, keys, notes and chords are all right
+      const { loop, target, pass, shape } = loopSettings();
+      const { clean, reasons } = recordClean(a, { pass, shape });
       mastery.finish({ clean, label: `${a.summary.overall}%` });
-      $('pr-feedback').insertAdjacentHTML('afterbegin', masteryCard({ clean, detail: `score ${a.summary.overall}% (pass mark ${pass}%)`, rule: `score ≥ ${pass}%` }));
+      $('pr-feedback').insertAdjacentHTML('afterbegin', masteryCard({ clean, detail: runDetail(a, reasons), rule: cleanRule(pass, shape) }));
       const next = mastery.next({ loop, target });
       if (next === 'mastered') { toast('Mastered! 🎉'); return; }
       if (next === 'stop') return;
@@ -558,23 +629,23 @@ async function startRecording({ continuing = false } = {}) {
 }
 
 // A continuous take is cut into one take per time through the piece; each is saved and scored.
-async function finishLoopTake({ piece, tempo, startedAt, events, stoppedMs, pieceBeats }) {
+async function finishLoopTake({ piece, section, tempo, startedAt, events, stoppedMs, pieceBeats }) {
   const beatMs = 60000 / tempo;
   const passMs = pieceBeats * beatMs;
   const all = splitPasses(events, { passMs, beatMs });
   // a last time through that covers less than half the piece would only score as "missed notes"
   const kept = all.filter((p, i) => all.length === 1 || i < all.length - 1 || passCoverage(p.pass, stoppedMs, passMs) >= 0.5);
   const dropped = all.length - kept.length;
-  const { pass } = loopSettings();
+  const { pass, shape } = loopSettings();
   const stamp = new Date().toLocaleString();
   const results = [];
   for (const [i, p] of kept.entries()) {
     $('pr-status').textContent = `Saving and analyzing time through ${i + 1} of ${kept.length}…`;
-    const rec = await api.post('/recordings', { title: `Take ${stamp} · loop ${p.pass + 1}`, pieceId: piece.id, tempo, startedAt, events: p.events });
+    const rec = await api.post('/recordings', { title: `Take ${stamp}${section ? ` · ${sectionLabel(section).toLowerCase()}` : ''} · loop ${p.pass + 1}`, pieceId: piece.id, tempo, startedAt, events: p.events, section });
     const a = await api.post(`/recordings/${rec.id}/analyze`, {});
-    results.push({ p, rec, a });
-    const clean = a.summary.overall >= pass;
-    mastery.finish({ clean, label: `${a.summary.overall}%` });
+    const verdict = recordClean(a, { pass, shape });
+    results.push({ p, rec, a, verdict });
+    mastery.finish({ clean: verdict.clean, label: `${a.summary.overall}%` });
   }
   const last = results[results.length - 1];
   const best = results.reduce((x, y) => (y.a.summary.overall > x.a.summary.overall ? y : x));
@@ -582,12 +653,12 @@ async function finishLoopTake({ piece, tempo, startedAt, events, stoppedMs, piec
   drawPractice(); showAnalysis(last.a);
   recInfoSaved(last.rec, piece, last.a);
   history.replaceState(null, '', `#practice/${piece.id}/recording/${last.rec.id}`);
-  const lastClean = last.a.summary.overall >= pass;
-  const scores = results.map(({ p, a }) => `<li>Time ${p.pass + 1}: <b>${a.summary.overall}%</b>${a.summary.overall >= pass ? ' ✅' : ''}</li>`).join('');
+  const lastClean = last.verdict.clean;
+  const scores = results.map(({ p, a, verdict }) => `<li>Time ${p.pass + 1}: <b>${a.summary.overall}%</b>${verdict.clean ? ' ✅' : ''}</li>`).join('');
   $('pr-feedback').insertAdjacentHTML('afterbegin', `<div class="panel loopsum"><div class="score">♾ ${results.length} time${results.length > 1 ? 's' : ''} through</div>
     <div class="meta">Best ${best.a.summary.overall}% (time ${best.p.pass + 1}) · each one is saved as its own recording. The staff shows the last one.${dropped ? ' The unfinished last time through (less than half the piece) was not saved.' : ''}</div>
     <ol class="loopscores">${scores}</ol></div>`
-    + masteryCard({ clean: lastClean, detail: `score ${last.a.summary.overall}% (pass mark ${pass}%)`, rule: `score ≥ ${pass}%`, note: 'Press ● Record to loop again.' }));
+    + masteryCard({ clean: lastClean, detail: runDetail(last.a, last.verdict.reasons), rule: cleanRule(pass, shape), note: 'Press ● Record to loop again.' }));
   $('pr-status').textContent = `Done: ${results.length} time${results.length > 1 ? 's' : ''} through, best ${best.a.summary.overall}%.`;
   if (mastery.isMastered(loopSettings().target)) toast('Mastered! 🎉');
 }
@@ -724,6 +795,11 @@ document.addEventListener('click', (e) => { if (!e.target.closest('.popover, .co
 document.addEventListener('keydown', (e) => { if (e.key === 'Escape') closePopovers(); });
 // show the quick-start once, on the very first visit to Practice
 if (!localStorage.getItem('help-seen') && location.hash.startsWith('#practice')) { localStorage.setItem('help-seen', '1'); togglePopover('help-btn', 'pop-help', true); }
+
+// bar range: changing it re-shades the sheet music and starts the mastery count again
+for (const id of ['pr-from', 'pr-to']) $(id).addEventListener('change', () => { if (recorder.active || along.active || listening) toast('The new bars apply from the next run.'); onSectionChange(); });
+$('pr-allbars').onclick = () => setSection('', '');
+$('pr-shape').addEventListener('change', () => mastery.reset());
 
 // flipping the metronome checkbox mutes/unmutes every running click at once
 $('pr-metro').addEventListener('change', () => Metronome.refreshAll());

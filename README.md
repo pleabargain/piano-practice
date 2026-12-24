@@ -23,9 +23,11 @@ Four starter pieces are created on first run. Data lives in `data/` (git-ignored
    - **▶ Listen** plays the piece and lights the keys (blue right hand, purple left hand), the matching notes and the current chord. **Your** keys light green.
    - **🎯 Play along**: the music waits for you. Play each chord to move on. **Any inversion, spacing or octave of the written chord is correct**; the lowest note you hold is the left hand and must be the bass note. Wrong notes light red and are named.
    - **● Record**: count-in and metronome, play along, and the take is saved and analysed. The screen shows the **piece, the file name, its folder and a Download button**. Files are named like `lesson-1-recording-18-notes-2026-12-19T16-47-12-404Z.mid`.
-   - **🔁 Loop until mastered**: keeps practising automatically until you have done it cleanly N times in a row (default 3). In Play along a clean run has no wrong notes; in Record a clean run scores at or above the pass mark (default 90%); Listen repeats until you press Stop. Progress dots show how close you are.
+   - **Bars ☐ to ☐**: practise only some bars. Listen, Play along and Record (also the continuous loop) use just those bars, which are shaded on the sheet music; leave the boxes empty (or press **All bars**) for the whole piece. After a take you can also click a bar in *Accuracy per bar*, or a **🔁 Bar N** button in *Chords you played*, to loop that bar.
+   - **🔁 Loop until mastered**: keeps practising automatically until you have done it cleanly N times in a row (default 3), for the whole piece or the chosen bars. In Play along a clean run has no wrong notes. In Record a clean run needs **the right timing, keys, notes and chords**: a score at or above the pass mark (default 90%), no wrong keys and no missed notes; set *chords* to **as written** to also require the written inversion and octave (default: any inversion). The card says what still needs fixing (e.g. "1 missed note"). Listen repeats until you press Stop. Progress dots show how close you are.
    - **♾ Continuous loop** (tick it next to Record): the piece repeats from bar 1 with no break and the metronome keeps going, so you can keep playing until you press **Stop**. Each time through is then saved as its own take (`Take … · loop 2`) and scored; a summary lists every score and your best. Notes played just before bar 1 count toward the next time through. An unfinished last time through that covers less than half the piece is not saved, and the summary says so. Each time through counts as a run toward **Loop until mastered**.
    - After a take: per-note colours (green on time, yellow slightly off, orange well off, purple wrong, red missed), per-bar and per-rhythm scores, tips, and **🎼 Pieces** buttons that suggest real pieces using your weakest rhythms.
+   - **Chords you played** (after every take): one row per chord with the written keys and inversion next to the keys you played and their inversion (root position, 1st or 2nd inversion), and flags for **wrong keys** ("A#4 instead of A4"), **wrong octaves** ("LH G2 → G3, an octave higher"), missed and extra keys. The tips summarise it, e.g. "Right keys: every note you played belongs to the written chord".
    - **Practice next: ⬇ Easier | Same level | ⬆ Harder** (under the score): builds a new piece on the same chords, key, time signature and length that drills your weak rhythms. Easier drops one rhythm level (or slows the tempo by 15% at level 1), Same level gives new rhythms, Harder adds a level (or speeds up by 10% at level 4). It opens in **Generate**, where you can Listen and then **Save to library & practice**.
 3. **Recordings**: re-analyse, rename, delete, download as `.mid`, **Notate** a take into sheet music, or generate from it.
 4. **Generate**: progression, key, time signature, tempo, level 1–4, optionally targeting a recording's weak spots. **Find real pieces that use a rhythm** lists suggestions (from web search, each with its source link) and a web-search link.
@@ -43,8 +45,10 @@ See [docs/ROADMAP.md](docs/ROADMAP.md) for todos and ideas ranked by difficulty 
 ```
 server/   router, validation, store, analysis, generator, MIDI file writer, repertoire
 public/   index.html, css, js (staff.js renderer, keyboard.js piano, midi.js input + recorder,
-          playalong.js chord rules, mastery.js loop-until-mastered logic, looprec.js continuous
-          loop splitting, nextlevel.js easier/same/harder choices, app.js UI)
+          playalong.js chord rules, mastery.js loop-until-mastered logic and clean-run rule,
+          looprec.js continuous loop splitting, nextlevel.js easier/same/harder choices,
+          section.js bar ranges (shared with the server), app.js UI)
+server/voicing.js  "Chords you played": inversions, wrong keys and wrong octaves
 test/     node --test suites
 ```
 

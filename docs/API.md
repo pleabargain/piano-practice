@@ -75,8 +75,24 @@ The name is `<piece-title>-recording-<notes>-notes-<ISO date>.mid` (colons and d
 
 `onMs`/`offMs` are measured from the first beat of bar 1 (after any count-in) and `tempo` is the BPM you played at. Editing a recording discards its stored analysis.
 
+**Takes of a few bars:** add `"section": { "fromBar": 3, "toBar": 4 }` (1-based, inclusive). Then `onMs` is measured from the first beat of `fromBar`, the take is analysed against just those bars, and every bar number in the analysis is still the full piece's (bar 3 is reported as 3). A section past the piece's last bar is rejected at analysis with `422 section_outside_piece`.
+
 ### Analysis
-`summary` (overall %, good/ok/off/missed/wrong/extra counts, average timing error, `tendency`: rushing | dragging | steady), `notes` (per note status and deviation in beats/ms), `bars` (accuracy per bar), `chords` (score per chord), `figures` (rhythm figures such as `eighth off-beat`, weakest first) and plain-English `feedback`.
+`summary` (overall %, good/ok/off/missed/wrong/extra counts, average timing error, `tendency`: rushing | dragging | steady), `notes` (per note status and deviation in beats/ms), `bars` (accuracy per bar), `chords` (score per chord), `figures` (rhythm figures such as `eighth off-beat`, weakest first) and plain-English `feedback`. Takes of a few bars also return `section`.
+
+`voicing` ("Chords you played") compares written and played keys at every moment a chord (or a note) starts:
+```json
+"voicing": {
+  "summary": { "chords": 12, "asWritten": 3, "otherInversion": 8, "wrongKeys": 0, "wrongOctave": 15,
+               "wrongOctaveOutsideInversion": 7, "missed": 0, "extra": 0 },
+  "chords": [{ "bar": 1, "beat": 0, "symbol": "C", "status": "other inversion",
+    "written": { "treble": ["E4","G4","C5"], "bass": ["C3"], "inversion": "1st inversion" },
+    "played":  { "treble": ["C4","E4","G4"], "bass": ["C3"], "inversion": "root position" },
+    "notes": [{ "hand": "treble", "written": 72, "writtenName": "C5", "played": 60, "playedName": "C4", "result": "octave", "octave": "an octave lower" }],
+    "extra": [] }]
+}
+```
+`status` per chord: `as written` | `other inversion` | `wrong octave` | `extra keys` | `wrong keys` | `missed`. Each note's `result`: `exact` | `octave` (right note name, other key) | `wrong` (other note name) | `missed`. `inversion` is decided by the lowest right-hand chord note (root position, 1st, 2nd, 3rd inversion) and is `null` for single notes or keys outside the chord. `wrongOctaveOutsideInversion` leaves out right-hand keys that moved only because a different inversion was played.
 **Any inversion counts.** Notes that belong to the chord written at that position match by note name, so any inversion, spacing or octave of the chord (in either hand) is correct. Notes that are not chord tones (melody notes) must still be the exact key. A note is *good* within 0.1 beat, *ok* within 0.25, *off* within 0.5; a different note played near its time is *wrong*.
 
 ## Generate

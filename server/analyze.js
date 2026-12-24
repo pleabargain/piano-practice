@@ -1,5 +1,8 @@
 import { barLength, figureOf, round } from './rhythm.js';
 import { parseChord } from './theory.js';
+import { ApiError } from './errors.js';
+import { chordReport } from './voicing.js';
+import { sliceSection, sectionLabel } from '../public/js/section.js';
 
 const SCORE = { good: 1, ok: 0.7, off: 0.35, wrong: 0, missed: 0 };
 
@@ -30,7 +33,14 @@ function chordPcsAt(piece, bar, beat) {
   try { const { rootPc, intervals } = parseChord(c.symbol); return new Set(intervals.map((i) => (rootPc + i) % 12)); } catch { return new Set(); }
 }
 
-export function analyze(recording, piece) {
+export function analyze(recording, fullPiece) {
+  // a take of a few bars is compared with just those bars; bar numbers are reported for the full piece
+  const section = recording.section || null;
+  if (section && section.toBar > fullPiece.measures.length) {
+    throw new ApiError(422, 'section_outside_piece', `This take covers ${sectionLabel(section).toLowerCase()}, but the piece has only ${fullPiece.measures.length} bar${fullPiece.measures.length === 1 ? '' : 's'}.`, { hint: 'Analyze it against the piece it was recorded with, or record it again.' });
+  }
+  const piece = sliceSection(fullPiece, section);
+  const off = section ? section.fromBar - 1 : 0;
   const tempo = recording.tempo || piece.tempo;
   const beatMs = 60000 / tempo;
   const len = barLength(piece.timeSignature);
@@ -71,8 +81,10 @@ export function analyze(recording, piece) {
   }
   const extras = played.filter((p) => !p.claimed);
 
+  const voicing = chordReport(piece, results, extras, (bar, beat) => chordAt(piece, bar, beat), off);
+
   const notes = results.map((r) => ({
-    bar: r.bar, hand: r.hand, index: r.index, pitch: r.pitch, beat: r.beatInBar, figure: r.figure, status: r.status,
+    bar: r.bar + off, hand: r.hand, index: r.index, pitch: r.pitch, beat: r.beatInBar, figure: r.figure, status: r.status,
     deviationBeats: r.deviationBeats === null ? null : round(r.deviationBeats),
     deviationMs: r.deviationBeats === null ? null : Math.round(r.deviationBeats * beatMs),
     ...(r.playedNote !== undefined ? { playedNote: r.playedNote } : {}),
@@ -83,12 +95,12 @@ export function analyze(recording, piece) {
 
   const bars = piece.measures.map((_, bi) => {
     const rs = results.filter((r) => r.bar === bi + 1);
-    return { bar: bi + 1, accuracy: rs.length ? Math.round(mean(rs.map(score)) * 100) : null };
+    return { bar: bi + 1 + off, accuracy: rs.length ? Math.round(mean(rs.map(score)) * 100) : null };
   });
 
   const chords = piece.chords.map((c) => {
     const rs = results.filter((r) => chordAt(piece, r.bar, r.beatInBar) === c);
-    return { bar: c.bar, beat: c.beat, symbol: c.symbol, score: rs.length ? Math.round(mean(rs.map(score)) * 100) : null };
+    return { bar: c.bar + off, beat: c.beat, symbol: c.symbol, score: rs.length ? Math.round(mean(rs.map(score)) * 100) : null };
   });
 
   const figMap = new Map();
@@ -120,6 +132,7 @@ export function analyze(recording, piece) {
     if (tendency === 'rushing') feedback.push(`You tend to rush (about ${Math.round(Math.abs(meanDev) * beatMs)} ms early on average). Try the metronome at a slower tempo and listen for the click landing with your note.`);
     else if (tendency === 'dragging') feedback.push(`You tend to drag (about ${Math.round(meanDev * beatMs)} ms late on average). Think the next beat before you play it, and keep the metronome audible.`);
     else if (tendency === 'steady') feedback.push('Your pulse is steady: early and late notes balance out around the click.');
+    feedback.push(...voicing.feedback);
     const weakBars = bars.filter((b) => b.accuracy !== null && b.accuracy < 70).map((b) => b.bar);
     if (weakBars.length) feedback.push(`Practice bar${weakBars.length > 1 ? 's' : ''} ${weakBars.join(', ')} hands-separate and slowly first.`);
     const weakFigs = figures.filter((f) => f.score < 70).slice(0, 3);
@@ -132,6 +145,7 @@ export function analyze(recording, piece) {
 
   return {
     recordingId: recording.id, pieceId: piece.id, analyzedAt: new Date().toISOString(), tempo, barLength: len,
-    summary, notes, bars, chords, figures, feedback,
+    section, summary, notes, bars, chords, figures, feedback,
+    voicing: { summary: voicing.summary, chords: voicing.chords },
   };
 }

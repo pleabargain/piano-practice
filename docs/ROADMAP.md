@@ -10,6 +10,8 @@ Ranked for a **new piano player**. Each item has **Difficulty** (how hard the co
 
 ## Recently done
 - [x] **Continuous loop**: Record keeps going from bar 1 without stopping; each time through is saved and scored as its own take.
+- [x] **Chords you played**: written vs played inversion for every chord, wrong keys and wrong octaves named.
+- [x] **Loop a section until mastered**: choose bars; a clean run needs timing, keys, notes and (optionally) the written chord shape.
 - [x] **Easier / Same level / Harder** after a take: a new piece on the same chords that drills the weak rhythms, one level (or tempo step) away.
 
 ## Follow-ups to the recent work
@@ -17,7 +19,6 @@ Ranked for a **new piano player**. Each item has **Difficulty** (how hard the co
 |---|---|---|---|
 | **Live score per time through** in the continuous loop (analyse each pass as it ends, show "time 2: 84%" while still playing) | 2 | 5 | Today scores only appear after Stop; instant feedback lets the player adjust on the next pass. |
 | **Auto tempo in the continuous loop**: speed up 5% after a clean time through, slow down after two weak ones | 2 | 5 | Turns the loop into the slow-down ladder below with no clicks; pairs with the live score. |
-| **Loop a section**: pick bars (e.g. 3-4) to loop instead of the whole piece | 2 | 5 | Beginners should drill the hard bars, not replay the easy ones. Bar accuracy already points at which. |
 | **"Practise it now"** button next to Easier/Harder that saves the piece and opens Practice in one click | 1 | 4 | Skips the Generate detour when the player just wants to play. |
 | **Group a continuous take's passes** in Recordings (one row, expandable) and offer to delete the weak ones | 2 | 3 | A long loop session can create many takes that clutter the list. |
 | **Remember the level a player last chose** per piece and suggest it next time | 2 | 3 | Keeps progression going across sessions. |
@@ -61,7 +62,7 @@ Ranked for a **new piano player**. Each item has **Difficulty** (how hard the co
 
 ## Suggested order
 1. Browser smoke tests and the empty-take diagnostics (stability).
-2. Live per-pass scores, auto tempo and section looping in the continuous loop (builds directly on the new loop).
+2. Live per-pass scores and auto tempo in the continuous loop (builds directly on the new loop).
 3. Slow-down ladder, hands separate, note names, finger numbers (highest value per effort).
 4. Curriculum with mastery gates and progress charts (Easier/Harder already gives a manual version).
 5. Rhythm-only mode and spaced repetition of weak figures.

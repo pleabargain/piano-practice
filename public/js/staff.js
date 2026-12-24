@@ -64,7 +64,7 @@ const num = (n) => Math.round(n * 100) / 100;
 const barLen = (ts) => (ts[0] * 4) / ts[1];
 
 /**
- * renderStaff(container, piece, { status, width, barsPerSystem })
+ * renderStaff(container, piece, { status, width, barsPerSystem, section: {fromBar, toBar} })
  * returns { setPlayhead(barIndex0, beat), clearPlayhead() }
  */
 export function renderStaff(container, piece, opts = {}) {
@@ -128,6 +128,16 @@ export function renderStaff(container, piece, opts = {}) {
     }
   }
 
+  // shade the bars being practised (drawn first, so it sits behind the notes)
+  if (opts.section) {
+    const shade = [];
+    for (let bi = opts.section.fromBar - 1; bi <= Math.min(bars, opts.section.toBar) - 1; bi++) {
+      const g = systemGeo[Math.floor(bi / perSystem)];
+      const x = g.x0 + (bi - g.firstBar) * g.barW;
+      shade.push(`<rect class="section-shade" x="${num(x)}" y="${g.topT - 40}" width="${num(g.barW)}" height="${g.topB + 4 * GAP + 14 - (g.topT - 40)}"/>`);
+    }
+    out.unshift(...shade);
+  }
   const H = systems * SYS_H;
   container.innerHTML = `<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 ${W} ${H}" width="${W}" height="${H}" class="staff" role="img" aria-label="Sheet music: ${esc(piece.title)}">${out.join('')}<line id="playhead" x1="0" x2="0" y1="0" y2="0" class="playhead" visibility="hidden"/></svg>`;
   const ph = container.querySelector('#playhead');
