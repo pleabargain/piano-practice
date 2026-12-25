@@ -23,7 +23,7 @@ export function buildSteps(piece) {
         const s = byStart.get(abs);
         s.ids.push(`${bi + 1}:${hand}:${index}`);
         for (const p of e.pitches) {
-          s.pitches.set(p, hand);
+          s.pitches.set(p, s.pitches.has(p) && s.pitches.get(p) !== hand ? 'both' : hand);
           if (hand === 'bass') s.bassPitches.push(p); else s.treblePcs.add(p % 12);
         }
       });

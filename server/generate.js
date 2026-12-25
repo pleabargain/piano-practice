@@ -127,8 +127,13 @@ export function generatePiece(params, weakFigures = [], opts = {}) {
     // opts.bassRoots: the left-hand key to use for a chord's root (where the player put it)
     if (opts.bassRoots && opts.bassRoots[symbol] !== undefined) {
       root = opts.bassRoots[symbol];
-      fifth = root + 7 <= 64 ? root + 7 : root - 5;
+      fifth = root + 7;
     }
+    // the left hand must stay below the right hand: never share a key with it (or sit within a
+    // whole step under it). Otherwise play the fifth below the root, or drop the root an octave.
+    const rhLow = Math.min(...voicing.pitches);
+    if (fifth > rhLow - 3) fifth = root - 5;
+    if (root > rhLow - 3 && root - 12 >= 28) { root -= 12; fifth = root + 7 > rhLow - 3 ? root - 5 : root + 7; }
 
     // avoid repeating the exact same pattern twice in a row when there is a choice
     let entry = pick(trebleBank, trebleWeights, rand);

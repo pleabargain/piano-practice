@@ -97,7 +97,8 @@ main { padding-bottom:calc(var(--dock-h, 210px) + 24px); }
 .key.white[data-lit] .lbl { color:#fff; font-size:clamp(9px,.9vw,14px); }
 .key.white[data-lit] .lbl::after { content:""; }
 .key.black[data-lit]::after { content:attr(data-lit); position:absolute; bottom:3px; left:50%; transform:translateX(-50%); color:#fff; font:600 clamp(7px,.65vw,11px) system-ui,sans-serif; }
-.key.on-treble .lbl, .key.on-bass .lbl, .key.on-user .lbl { color:#fff; }
+.key.on-treble .lbl, .key.on-bass .lbl, .key.on-both .lbl, .key.on-user .lbl { color:#fff; }
+.key.on-both { background:linear-gradient(90deg, #3b82f6 50%, #8b5cf6 50%); box-shadow:0 0 12px #6d7cf6; }
 .nh.lit { stroke-width:3; filter:drop-shadow(0 0 4px currentColor); }
 .nh.treble.lit { fill:#2563eb !important; stroke:#2563eb !important; color:#2563eb; }
 .nh.bass.lit { fill:#7c3aed !important; stroke:#7c3aed !important; color:#7c3aed; }

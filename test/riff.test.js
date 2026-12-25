@@ -152,3 +152,20 @@ test('lessons from a riff use your shapes and left-hand keys, or the other inver
   assert.ok(hard.meta.voicing.shapes.G.every((x) => !x.startsWith('1st inversion')));
   validatePiece(easy.piece); validatePiece(hard.piece);
 });
+
+test('generated lessons keep the left hand below the right hand (no shared keys)', async () => {
+  const { generatePiece, validateGenerateParams } = await import('../server/generate.js');
+  const cases = [
+    { shapes: { G: [[59, 62, 67]], D: [[57, 62, 66]], Em: [[55, 59, 64]], C: [[55, 60, 64]] }, bassRoots: { G: 55, D: 50, Em: 52, C: 48 } }, // LH G3: its 5th D4 is in the RH
+    { shapes: { G: [[55, 59, 62]], D: [[54, 57, 62]], Em: [[52, 55, 59]], C: [[52, 55, 60]] } }, // low RH shapes, default bass
+    {},
+  ];
+  for (const opts of cases) for (const difficulty of [1, 2, 3, 4]) {
+    const { piece } = generatePiece(validateGenerateParams({ progression: ['G', 'D', 'Em', 'C'], key: 'G', bars: 8, difficulty, seed: difficulty }), [], opts);
+    piece.measures.forEach((m, i) => {
+      const rhLow = Math.min(...m.treble.flatMap((e) => e.pitches));
+      const lhHigh = Math.max(...m.bass.flatMap((e) => e.pitches));
+      assert.ok(lhHigh < rhLow, `bar ${i + 1} level ${difficulty}: left hand ${lhHigh} reaches the right hand ${rhLow}`);
+    });
+  }
+});

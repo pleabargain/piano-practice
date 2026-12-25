@@ -244,3 +244,18 @@ test('Listen: Stop cuts off music and clicks, ends once; the natural end also en
   assert.equal(b.done(), 1);
   assert.equal(b.timers.count(), 0);
 });
+
+test('Listen: the playhead and lights follow the sound as heard, after the speaker delay', () => {
+  const seen = (latency) => {
+    const audio = fakeAudio(), timers = fakeTimers();
+    if (latency !== undefined) audio.latency = () => latency;
+    const beats = [];
+    playPiece(song, { onBeat: (b) => beats.push({ at: audio.now(), b }) }, { audio: () => audio, timers, perfNow: () => audio.now() * 1000 });
+    run(audio, timers, 2);
+    // the first moment beat 1 (the second note of the bar) is reached
+    return beats.find((x) => x.b >= 1).at;
+  };
+  const noDelay = seen(0);
+  assert.ok(Math.abs(noDelay - 0.6) < 0.03, `beat 1 at 120 BPM: 0.1 s lead-in + 0.5 s, got ${noDelay}`);
+  assert.ok(Math.abs(seen(0.2) - (noDelay + 0.2)) < 0.03, 'with 200 ms of output delay the lights wait 200 ms too');
+});

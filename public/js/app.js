@@ -1,6 +1,6 @@
 import { api, ApiClientError } from './api.js';
 import { renderStaff, statusKey } from './staff.js';
-import { NoteInput, Recorder, MidiError, KEYBOARD_HELP, playPiece, audioCtx, tone } from './midi.js';
+import { NoteInput, Recorder, MidiError, KEYBOARD_HELP, playPiece, audioCtx, tone, outputDelay } from './midi.js';
 import { Metronome } from './metronome.js';
 import { createKeyboard, noteName as keyName } from './keyboard.js';
 import { buildSteps, evaluate, describeStep, describeFeedback } from './playalong.js';
@@ -366,13 +366,20 @@ function chordAt(piece, b) {
   for (const c of piece.chords) if ((c.bar - 1) * len + c.beat <= b + 1e-6) cur = c;
   return cur;
 }
+// A key goes dark a moment before its note ends, like a finger lifting, so a key struck again
+// (the same chord on every beat) visibly blinks. In beats: 30% of the note, at most 90 ms.
+const releaseGap = (duration, tempo) => Math.min(duration * 0.3, 0.09 * (tempo / 60));
 // Light the notes that should sound at beat b, on the sheet music and on the piano.
 function lightAt(piece, evs, b, announce) {
   const ids = new Set();
   const pitches = new Map();
   const words = { treble: new Set(), bass: new Set() };
   for (const e of evs) {
-    if (b >= e.start - 1e-6 && b < e.end - 1e-6) { ids.add(e.id); for (const p of e.pitches) { pitches.set(p, e.hand); words[e.hand].add(p); } }
+    if (b >= e.start - 1e-6 && b < e.end - 1e-6) {
+      ids.add(e.id);
+      for (const p of e.pitches) words[e.hand].add(p);
+      if (b < e.end - releaseGap(e.end - e.start, piece.tempo)) for (const p of e.pitches) pitches.set(p, pitches.has(p) && pitches.get(p) !== e.hand ? 'both' : e.hand);
+    }
   }
   const chord = chordAt(piece, b);
   stageLight(ids, chord);
@@ -810,10 +817,10 @@ function toggleRiffPlayback() {
   const endMs = Math.max(...evs.map((e) => e.offMs)) - first;
   const startPerf = performance.now() + 100;
   const timer = setInterval(() => {
-    const t = performance.now() - startPerf;
+    const t = c.state === 'running' ? (c.currentTime - outputDelay(c) - t0) * 1000 : performance.now() - startPerf; // as heard
     if (t > endMs + 200) { stop(); return; }
-    piano.setGuide(new Map(evs.filter((e) => e.onMs - first <= t && e.offMs - first > t).map((e) => [e.note, e.note < 60 ? 'bass' : 'treble'])));
-  }, 40);
+    piano.setGuide(new Map(evs.filter((e) => e.onMs - first <= t && e.offMs - first - Math.min(90, (e.offMs - e.onMs) * 0.3) > t).map((e) => [e.note, e.note < 60 ? 'bass' : 'treble'])));
+  }, 15);
   const stop = () => {
     clearInterval(timer); bus.gain.value = 0; bus.disconnect(); piano.setGuide(new Map()); riffPlayback = null;
     if ($('fp-play')) $('fp-play').textContent = '▶ Play back';
