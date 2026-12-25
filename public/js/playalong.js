@@ -8,7 +8,7 @@
 
 const SHARP = ['C', 'C#', 'D', 'D#', 'E', 'F', 'F#', 'G', 'G#', 'A', 'A#', 'B'];
 const FLAT = ['C', 'Db', 'D', 'Eb', 'E', 'F', 'Gb', 'G', 'Ab', 'A', 'Bb', 'B'];
-const FLAT_KEYS = new Set(['F', 'Bb', 'Eb', 'Ab']);
+const FLAT_KEYS = new Set(['F', 'Bb', 'Eb', 'Ab', 'Db']);
 export const pcName = (pc, key = 'C') => (FLAT_KEYS.has(key) ? FLAT : SHARP)[((pc % 12) + 12) % 12];
 
 export function buildSteps(piece) {
@@ -23,7 +23,7 @@ export function buildSteps(piece) {
         const s = byStart.get(abs);
         s.ids.push(`${bi + 1}:${hand}:${index}`);
         for (const p of e.pitches) {
-          s.pitches.set(p, hand);
+          s.pitches.set(p, s.pitches.has(p) && s.pitches.get(p) !== hand ? 'both' : hand);
           if (hand === 'bass') s.bassPitches.push(p); else s.treblePcs.add(p % 12);
         }
       });

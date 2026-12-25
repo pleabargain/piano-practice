@@ -12,6 +12,7 @@
     <nav id="nav">
       <a href="#library" data-view="library">Library</a>
       <a href="#practice" data-view="practice">Practice</a>
+      <a href="#freeplay" data-view="freeplay">Freeplay</a>
       <a href="#recordings" data-view="recordings">Recordings</a>
       <a href="#generate" data-view="generate">Generate</a>
     </nav>
@@ -59,17 +60,21 @@
         <label title="Choose what to practice">Piece <select id="pr-piece"></select></label>
         <label title="How fast the music goes: beats per minute. Start slow!">Tempo (BPM) <input id="pr-tempo" type="number" min="20" max="300" value="80"></label>
         <label title="Clicks you hear before recording starts, so you can get ready">Count-in (beats) <input id="pr-count" type="number" min="0" max="8" value="4"></label>
+        <label class="bars" title="Practise only some bars: Listen, Play along and Record use just these bars, and Loop until mastered repeats them. Leave empty for the whole piece. Tip: click a bar in Accuracy per bar after a take.">Bars <span class="range"><input id="pr-from" type="number" min="1" placeholder="1" aria-label="From bar"> to <input id="pr-to" type="number" min="1" aria-label="To bar"><span id="pr-section-label" class="meta">Whole piece</span><button id="pr-allbars" type="button" class="small" hidden>All bars</button></span></label>
         <label class="inline" title="A steady click to keep time"><input id="pr-metro" type="checkbox" checked> Metronome</label>
         <label class="inline" title="While recording, keep lighting the notes you should play"><input id="pr-guide" type="checkbox" checked> Show me the notes</label>
         <button id="pr-listen" title="Hear the piece. Keys and notes light up as it plays.">▶ Listen</button>
         <button id="pr-record" class="rec" title="Count-in, then play along. You get feedback when you stop.">● Record</button>
+        <label class="inline" title="Record without stopping: when the piece ends it starts again at bar 1 straight away and the metronome keeps going. Press Stop when you are done; each time through is saved and scored as its own take."><input id="pr-continuous" type="checkbox"> ♾ Continuous loop</label>
         <button id="pr-along" class="along" title="The music waits for you: play each chord (any inversion) to move on">🎯 Play along</button>
         <label class="inline loop" title="Keep practising automatically until you have done it cleanly several times in a row. Record: a run is clean when the score reaches the pass mark. Play along: a run is clean with no wrong notes. Listen: repeats until you press Stop."><input id="pr-loop" type="checkbox" checked> 🔁 Loop until mastered:
           <select id="pr-master" title="Clean runs in a row needed"><option>1</option><option>2</option><option selected>3</option><option>4</option><option>5</option></select> clean runs in a row · pass mark
-          <select id="pr-pass" title="Recording score that counts as a clean run"><option>70</option><option>80</option><option selected>90</option><option>95</option></select>%</label>
+          <select id="pr-pass" title="Recording score that counts as a clean run"><option>70</option><option>80</option><option selected>90</option><option>95</option></select>% · no wrong keys or missed notes · chords
+          <select id="pr-shape" title="Record: does a clean run need the written inversion and octave, or is any inversion of the right chord fine?"><option value="any" selected>any inversion</option><option value="written">as written</option></select></label>
       </div>
       
       
+      <div id="pr-keyinfo" class="keyinfo" aria-live="polite"></div>
       <div id="pr-status" class="status" aria-live="polite"></div>
       <div id="pr-progress" class="progress" hidden><div></div></div>
       <div id="pr-rec-info" aria-live="polite"></div>
@@ -79,9 +84,24 @@
         </div>
       </div>
       <div id="pr-feedback"></div>
-      <div id="keyboard-dock">
-        <div class="dock-legend"><span class="c-right">Right hand</span><span class="c-left">Left hand</span><span class="c-user">You</span><span class="dock-note">88 keys · the dot marks Middle C · click a key to hear it</span></div>
-        <div id="piano"></div>
+    </section>
+
+    <section id="view-freeplay" hidden>
+      <div class="panel controls">
+        <label title="The beat your riff is written to. Play to the metronome for the most accurate sheet music and lesson.">Tempo (BPM) <input id="fp-tempo" type="number" min="20" max="300" value="90"></label>
+        <label title="Beats per bar">Time <select id="fp-ts"><option>4/4</option><option>3/4</option><option>2/4</option></select></label>
+        <label title="Clicks before recording starts">Count-in (beats) <input id="fp-count" type="number" min="0" max="8" value="4"></label>
+        <label class="inline" title="A steady click. Your riff lines up with it, so its bars and rhythms come out right."><input id="fp-metro" type="checkbox" checked> Metronome</label>
+        <button id="fp-record" class="rec big" title="Record anything you like. Press again to stop.">● Record riff</button>
+      </div>
+      <p class="hint">🎸 Riff freely: no sheet music, no score. Press <b>● Record riff</b>, play, and press <b>■ Stop</b>. The app finds the key, the chord in each bar and your rhythms, then you can turn the riff into a lesson.</p>
+      <div id="fp-challenge-active" aria-live="polite"></div>
+      <div id="fp-status" class="status" aria-live="polite"></div>
+      <div id="fp-result"></div>
+      <div class="panel" id="fp-challenges">
+        <div class="bar"><div><strong>🎯 Challenges: chord progressions to try</strong><div class="meta">Pick one, press ● Record riff and play one chord per bar. Riff any way you like: arpeggios, rhythms, melody on top. The app checks the chord in every bar.</div></div>
+          <label>Key <select id="fp-ch-key" aria-label="Challenge key"></select></label></div>
+        <div id="fp-cards" class="cards"></div>
       </div>
     </section>
 
@@ -109,6 +129,11 @@
       <div id="gen-result"></div>
     </section>
   </main>
+  <div id="keyboard-dock" hidden>
+        <div class="dock-legend"><span class="c-right">Right hand</span><span class="c-left">Left hand</span><span class="c-user">You</span><span class="dock-note">88 keys · the dot marks Middle C · click a key to hear it</span></div>
+        <div id="piano"></div>
+      </div>
+
 
   <dialog id="rep-dialog">
     <div id="rep-body"></div>

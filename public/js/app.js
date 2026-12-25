@@ -1,10 +1,15 @@
 import { api, ApiClientError } from './api.js';
 import { renderStaff, statusKey } from './staff.js';
-import { NoteInput, Recorder, MidiError, KEYBOARD_HELP, playPiece, audioCtx, tone } from './midi.js';
+import { NoteInput, Recorder, MidiError, KEYBOARD_HELP, playPiece, audioCtx, tone, outputDelay } from './midi.js';
 import { Metronome } from './metronome.js';
 import { createKeyboard, noteName as keyName } from './keyboard.js';
 import { buildSteps, evaluate, describeStep, describeFeedback } from './playalong.js';
-import { Mastery } from './mastery.js';
+import { Mastery, recordClean } from './mastery.js';
+import { normalizeSection, sliceSection, sectionLabel, shiftId } from './section.js';
+import { keyInfo } from './keyinfo.js';
+import { TARGET_KEYS, homeKey } from './transpose.js';
+import { loopPosition, splitPasses, passCoverage } from './looprec.js';
+import { practiceChoices, generateBody, choiceTitle, barChords } from './nextlevel.js';
 
 const $ = (id) => document.getElementById(id);
 const esc = (s) => String(s ?? '').replace(/[&<>"]/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;' })[c]);
@@ -39,16 +44,19 @@ const recorder = new Recorder(input);
 const state = { pieces: [], progressions: null, practice: { piece: null, analysis: null, staff: null, stopListen: null }, draft: null };
 
 // ---------- routing
-const views = ['library', 'practice', 'recordings', 'generate'];
+const views = ['library', 'practice', 'freeplay', 'recordings', 'generate'];
 async function route() {
   if (typeof along !== 'undefined' && along.active) alongStop();
   const [view = 'library', a, b, c] = location.hash.slice(1).split('/');
   const v = views.includes(view) ? view : 'library';
   for (const n of views) $(`view-${n}`).hidden = n !== v;
   document.querySelectorAll('#nav a').forEach((l) => l.classList.toggle('active', l.dataset.view === v));
+  $('keyboard-dock').hidden = !(v === 'practice' || v === 'freeplay');
+  if (v !== 'freeplay' && typeof riffPlayback !== 'undefined' && riffPlayback) riffPlayback();
   try {
     if (v === 'library') await showLibrary();
     if (v === 'practice') await showPractice(a, b === 'recording' ? c : undefined);
+    if (v === 'freeplay') await showFreeplay(a);
     if (v === 'recordings') await showRecordings();
     if (v === 'generate') await showGenerate();
   } catch (e) { showError(e); }
@@ -65,7 +73,7 @@ async function showLibrary() {
   $('lib-list').innerHTML = res.items.length ? res.items.map((p) => `
     <div class="card" data-id="${p.id}">
       <h3>${esc(p.title)}</h3>
-      <div class="meta">Key ${esc(p.key)} · ${p.timeSignature.join('/')} · ${p.tempo} BPM · ${p.measures.length} bars</div>
+      <div class="meta">Key <b>${esc(keyLabel(p))}</b> · ${p.timeSignature.join('/')} · ${p.tempo} BPM · ${p.measures.length} bars</div>
       <div>${p.tags.map((t) => `<span class="tag">${esc(t)}</span>`).join('')}</div>
       <div class="meta">${p.chords.slice(0, 8).map((c) => esc(c.symbol)).join(' · ')}</div>
       <div class="actions">
@@ -155,14 +163,60 @@ async function selectPiece(id, recordingId) {
   $('pr-tempo').value = piece.tempo;
   $('pr-count').value = piece.timeSignature[0];
   $('pr-feedback').innerHTML = '';
+  if (!recordingId || state.practice.sectionPiece !== id) { $('pr-from').value = ''; $('pr-to').value = ''; }
+  state.practice.sectionPiece = id;
+  $('pr-from').max = $('pr-to').max = piece.measures.length; $('pr-to').placeholder = piece.measures.length;
   if (recordingId) {
-    const a = await api.get(`/recordings/${recordingId}/analysis`);
+    let a = await api.get(`/recordings/${recordingId}/analysis`);
+    // analyses stored before the "Chords you played" report existed are analysed again once
+    if (!a.voicing || !a.voicing.summary.inversions) a = await api.post(`/recordings/${recordingId}/analyze`, {});
     state.practice.analysis = a;
     $('pr-tempo').value = a.tempo;
+    if (a.section) { $('pr-from').value = a.section.fromBar; $('pr-to').value = a.section.toBar; }
     showAnalysis(a);
   }
+  $('pr-section-label').textContent = sectionLabel(currentSection()); $('pr-allbars').hidden = !currentSection();
+  renderKeyInfo(piece);
   drawPractice();
   if (!recordingId && !recorder.active) recInfoIdle();
+}
+
+// ---------- the key: name, key signature, scale, and whether the chords fit it
+const keyLabel = (p) => { const k = keyInfo(p.key, (p.chords || []).map((c) => c.symbol), p.mode); return k.heardAs ? `${k.name} (heard as ${k.heardAs})` : k.name; };
+function keyInfoHtml(piece, { fix = false } = {}) {
+  const k = keyInfo(piece.key, (piece.chords || []).map((c) => c.symbol), piece.mode);
+  const warn = k.outside.length
+    ? `<div class="key-warn">⚠ ${k.outside.map(esc).join(', ')} ${k.outside.length > 1 ? 'are' : 'is'} not in ${esc(k.name)}.${k.suggestion ? ` Every chord fits <b>${esc(k.suggestion.also)}</b>.${fix ? ` <button class="small" data-setkey="${esc(k.suggestion.key)}" title="Change the key signature; the notes stay the same">Change key signature to ${esc(keyInfo(k.suggestion.key).name)}</button>` : ''}` : ''}</div>`
+    : '';
+  return `<div class="keyline"><span class="keybadge" title="Scale: ${esc(k.scale)}">🎼 Key: <b>${esc(k.name)}</b></span>${k.heardAs ? ` <span class="meta">heard as <b>${esc(k.heardAs)}</b> (it starts or ends on that chord)</span>` : ''}
+    ${fix ? transposeHtml(piece) : ''}
+    <span class="meta">· ${k.signatureOf ? `key signature of ${esc(k.signatureOf)}: ` : ''}${esc(k.signature)} · scale ${esc(k.scale)} · ${esc(k.relative)}</span></div>${warn}`;
+}
+function transposeHtml(piece) {
+  const home = homeKey(piece);
+  const current = home.mode === 'minor' ? `${home.tonic}m` : home.tonic;
+  const opt = (k) => `<option value="${esc(k.id)}"${k.id === current ? ' selected' : ''}>${esc(k.label)}${k.id === current ? ' (now)' : ''}</option>`;
+  return `<span class="transpose" title="Make a copy of this piece in another key. The original stays in your library.">Transpose to <select id="pr-transpose" aria-label="Transpose to key">
+    <optgroup label="Major">${TARGET_KEYS.filter((k) => k.mode === 'major').map(opt).join('')}</optgroup>
+    <optgroup label="Minor">${TARGET_KEYS.filter((k) => k.mode === 'minor').map(opt).join('')}</optgroup></select>
+    <button class="small" id="pr-transpose-go">↕ Transpose</button></span>`;
+}
+function renderKeyInfo(piece) {
+  $('pr-keyinfo').innerHTML = keyInfoHtml(piece, { fix: true });
+  $('pr-transpose-go').onclick = guard(async () => {
+    const to = $('pr-transpose').value;
+    const home = homeKey(piece);
+    if (to === (home.mode === 'minor' ? `${home.tonic}m` : home.tonic)) { toast(`It is already in ${home.label}. Pick another key.`); return; }
+    const res = await api.post(`/pieces/${piece.id}/transpose?save=true`, { to });
+    toast(`Transposed from ${res.from} to ${res.to}. Saved as a new piece; the original is still in your library.`);
+    location.hash = `#practice/${res.piece.id}`;
+  });
+  const b = $('pr-keyinfo').querySelector('[data-setkey]');
+  if (b) b.onclick = guard(async () => {
+    await api.patch(`/pieces/${piece.id}`, { key: b.dataset.setkey });
+    toast(`Key signature changed to ${b.dataset.setkey}. The notes are unchanged.`);
+    await selectPiece(piece.id);
+  });
 }
 
 function drawPractice() {
@@ -171,7 +225,39 @@ function drawPractice() {
   const status = {};
   if (analysis) for (const n of analysis.notes) status[statusKey(n.bar, n.hand, n.index, n.pitch)] = n.status;
   $('pr-legend').hidden = !analysis;
-  state.practice.staff = renderStaff($('pr-staff'), piece, { status });
+  state.practice.staff = renderStaff($('pr-staff'), piece, { status, section: currentSection() });
+}
+
+// ---------- practising some bars: the "stage" is the piece or section being played right now
+function currentSection() {
+  const piece = state.practice.piece;
+  return piece ? normalizeSection($('pr-from').value, $('pr-to').value, piece.measures.length) : null;
+}
+// what a run plays: the section as its own piece (bars from 1) plus how far to shift it on the sheet music
+const stage = { off: 0, section: null };
+function beginStage() {
+  const full = state.practice.piece;
+  if (!full) throw new ApiClientError('Choose a piece first.', { hint: 'Pick one from the Piece menu.' });
+  const section = currentSection();
+  Object.assign(stage, { off: section ? section.fromBar - 1 : 0, section });
+  return sliceSection(full, section);
+}
+const stageChord = (c) => (c ? c.src || `${c.bar + stage.off}:${c.beat}` : null);
+function stageLight(ids, chord) { state.practice.staff.setActive(new Set([...ids].map((i) => shiftId(i, stage.off))), stageChord(chord)); }
+function stagePlayhead(barIdx, beat) { state.practice.staff.setPlayhead(barIdx + stage.off, beat); }
+function setSection(from, to) {
+  $('pr-from').value = from ?? ''; $('pr-to').value = to ?? '';
+  onSectionChange();
+}
+function onSectionChange() {
+  const piece = state.practice.piece;
+  if (!piece) return;
+  const s = currentSection();
+  $('pr-from').value = s ? s.fromBar : ''; $('pr-to').value = s ? s.toBar : '';
+  $('pr-section-label').textContent = sectionLabel(s);
+  $('pr-allbars').hidden = !s;
+  mastery.reset();
+  drawPractice();
 }
 
 $('pr-piece').addEventListener('change', guard(async () => { location.hash = `#practice/${$('pr-piece').value}`; }));
@@ -184,13 +270,72 @@ function showAnalysis(a) {
       <div class="panel"><div class="score">${s.overall}%</div>
         <div class="meta">${s.good} on time · ${s.ok} slightly off · ${s.off} well off · ${s.wrong} wrong · ${s.missed} missed · ${s.extra} extra<br>Average timing error ${s.timingAvgMs} ms · ${esc(s.tendency)}</div>
         <ul>${a.feedback.map((f) => `<li>${esc(f)}</li>`).join('')}</ul>
-        <div class="actions"><button class="primary small" id="fb-gen">Generate practice from these weak spots</button></div></div>
+        ${nextPieceHtml()}</div>
       <div class="panel"><strong>Accuracy per bar</strong>
-        <div class="barchart" style="margin-bottom:22px">${a.bars.map((b) => `<div style="height:${Math.max(3, ((b.accuracy ?? 0) / maxBar) * 100)}%;${(b.accuracy ?? 0) < 70 ? 'background:#dc2626' : ''}" title="Bar ${b.bar}: ${b.accuracy ?? '-'}%"><small>${b.bar}</small></div>`).join('')}</div>
+        <div class="barchart" style="margin-bottom:22px">${a.bars.map((b) => `<div data-loopbar="${b.bar}" style=""height:${Math.max(3, ((b.accuracy ?? 0) / maxBar) * 100)}%;${(b.accuracy ?? 0) < 70 ? 'background:#dc2626' : ''}" title="Bar ${b.bar}: ${b.accuracy ?? '-'}%. Click to loop this bar."><small>${b.bar}</small></div>`).join('')}</div>
         <strong>Rhythm figures (weakest first)</strong>
         <table>${a.figures.slice(0, 6).map((f) => `<tr><td>${esc(f.figure)}</td><td>${f.count}×</td><td>${f.score}%</td><td><button class="small" data-fig="${esc(f.figure)}" title="Real pieces that use this rhythm">🎼 Pieces</button></td></tr>`).join('')}</table></div>
-    </div>`;
-  $('fb-gen').onclick = () => { location.hash = `#generate/${a.recordingId}`; };
+    </div>
+    ${chordsPlayedHtml(a)}`;
+  for (const el of document.querySelectorAll('#pr-feedback [data-loopbar]')) {
+    el.onclick = () => { const n = Number(el.dataset.loopbar); setSection(n, n); $('pr-loop').checked = true; toast(`Looping bar ${n}: press Record or Play along.`); window.scrollTo({ top: 0, behavior: 'smooth' }); };
+  }
+  for (const b of document.querySelectorAll('#pr-feedback [data-next]')) b.onclick = guard(() => makeNextPiece(b.dataset.next, a.recordingId));
+}
+
+// ---------- "Chords you played": written vs played keys and inversion for every chord
+const VOICING_CLASS = { 'as written': 'ok', 'other inversion': 'inv', 'wrong octave': 'oct', 'extra keys': 'oct', 'wrong keys': 'bad', missed: 'bad' };
+function chordsPlayedHtml(a) {
+  const v = a.voicing;
+  if (!v || !v.chords.length) return '';
+  const s = v.summary;
+  const keys = (list) => (list.length ? list.join(' ') : '–');
+  const shape = (side) => `${side.inversion ? `<b>${esc(side.inversion)}</b><br>` : ''}RH ${esc(keys(side.treble))}${side.bass.length ? ` · LH ${esc(keys(side.bass))}` : ''}`;
+  const issues = (c) => [
+    ...c.notes.filter((n) => n.result === 'wrong').map((n) => `<span class="chip bad">✗ ${esc(n.playedName)} instead of ${esc(n.writtenName)}</span>`),
+    ...c.notes.filter((n) => n.result === 'missed').map((n) => `<span class="chip bad">${n.hand === 'bass' ? 'LH' : 'RH'} ${esc(n.writtenName)} not played</span>`),
+    ...c.notes.filter((n) => n.result === 'octave' && !(c.status === 'other inversion' && n.hand === 'treble')).map((n) => `<span class="chip oct">${n.hand === 'bass' ? 'LH' : 'RH'} ${esc(n.writtenName)} → ${esc(n.playedName)} (${esc(n.octave)})</span>`),
+    ...c.extra.map((e) => `<span class="chip ${e.inChord ? 'oct' : 'bad'}">extra ${esc(e.playedName)}${e.inChord ? '' : ' (not in chord)'}</span>`),
+  ].join(' ');
+  const rows = v.chords.map((c) => `<tr class="v-${VOICING_CLASS[c.status] || 'ok'}">
+    <td>${c.bar}<span class="meta">·${c.beat + 1}</span></td><td><b>${esc(c.symbol || '–')}</b></td>
+    <td>${shape(c.written)}</td><td>${shape(c.played)}</td>
+    <td><span class="vstatus">${esc(c.status)}</span> ${issues(c)}</td>
+    <td><button class="small" data-loopbar="${c.bar}" title="Practise only bar ${c.bar} until it is mastered">🔁 Bar ${c.bar}</button></td></tr>`).join('');
+  return `<div class="panel chords-played"><strong>Chords you played</strong>
+    <div class="meta">${s.chords} chords · ${s.asWritten} as written · ${s.otherInversion} in another inversion · ${s.wrongKeys} wrong key${s.wrongKeys === 1 ? '' : 's'} · ${s.wrongOctaveOutsideInversion ?? s.wrongOctave} key${(s.wrongOctaveOutsideInversion ?? s.wrongOctave) === 1 ? '' : 's'} in the wrong octave · ${s.missed} missed</div>
+    ${s.inversions && s.inversions.length ? `<div class="inv-summary"><b>Inversions you played:</b> ${s.inversions.map((i) => `<span class="chip ${i.matches ? '' : 'inv'}" title="Written: ${esc(i.written || '–')}"><b>${esc(i.symbol)}</b> ${esc(i.played)} <small>${esc(i.keys.join('-'))}</small>${i.matches ? ' ✓' : ` <small>(written ${esc(i.written || '–')})</small>`}</span>`).join(' ')}
+      <div class="meta">⬇ Easier lessons use these shapes so you can succeed; ⬆ Harder lessons move the same chords through the other inversions.</div></div>` : ''}
+    <div class="tablewrap"><table><tr><th>Bar·beat</th><th>Chord</th><th>Written</th><th>You played</th><th>Result</th><th></th></tr>${rows}</table></div>
+    <div class="meta">Inversion = which chord note is lowest in your right hand (root position, 1st inversion = 3rd lowest, 2nd inversion = 5th lowest). RH right hand, LH left hand.</div></div>`;
+}
+
+// ---------- after a take: an easier, same-level or harder piece that drills the same weak spots
+function nextChoices() {
+  const piece = state.practice.piece;
+  return piece ? practiceChoices(piece, Number($('pr-tempo').value) || piece.tempo) : [];
+}
+function nextPieceHtml() {
+  const choices = nextChoices();
+  if (!choices.length) return '';
+  return `<div class="nextpiece"><div class="meta">Practice next: a new piece on the same chords that drills these weak spots</div>
+    <div class="seg" role="group" aria-label="Next practice piece">${choices.map((c) => `<button class="small${c.id === 'same' ? ' primary' : ''}" data-next="${c.id}" title="${esc(c.change)}${c.shapes ? ` · ${esc(c.shapes)}` : ''}">${c.id === 'easier' ? '⬇ ' : c.id === 'harder' ? '⬆ ' : ''}${esc(c.label)}<small>${esc(c.change)}${c.shapes ? ` · ${esc(c.shapes)}` : ''}</small></button>`).join('')}</div></div>`;
+}
+async function makeNextPiece(id, recordingId) {
+  const piece = state.practice.piece;
+  const choice = nextChoices().find((c) => c.id === id);
+  if (!piece || !choice) throw new ApiClientError('Choose a piece first.', { hint: 'Pick one from the Piece menu.' });
+  if (!barChords(piece).length) throw new ApiClientError(`"${piece.title}" has no chord symbols, so a new piece cannot be built on its chords.`, { hint: 'Use the Generate tab and pick a progression instead.' });
+  const res = await api.post('/generate', generateBody(piece, choice, recordingId));
+  res.piece.title = choiceTitle(piece, choice);
+  state.draft = { piece: res.piece, meta: res.meta, source: 'generated', choice };
+  // show the same settings in the Generate form, so "Generate" there makes another variation
+  $('gen-tempo').value = choice.tempo; $('gen-bars').value = res.piece.measures.length; $('gen-level').value = String(choice.difficulty);
+  $('gen-ts').value = piece.timeSignature.join('/');
+  location.hash = `#generate/${recordingId}`;
+  const shapes = res.meta.voicing && res.meta.voicing.shapes ? Object.entries(res.meta.voicing.shapes).map(([sym, list]) => `${sym}: ${list.join(' / ')}`).join(' · ') : '';
+  if (shapes) state.draft.note = `${choice.voicing === 'as-played' ? 'Your chord shapes' : 'Other inversions'} · ${shapes}${res.meta.voicing.bassShift ? ` · left hand ${res.meta.voicing.bassShift > 0 ? 'up' : 'down'} ${Math.abs(res.meta.voicing.bassShift) / 12} octave, as you played it` : ''}`;
+  toast(`${choice.label}: ${choice.change}${choice.shapes ? `, ${choice.shapes}` : ''}. Listen, then save it to practice.`);
 }
 
 // ---------- keyboard + lighting
@@ -221,20 +366,27 @@ function chordAt(piece, b) {
   for (const c of piece.chords) if ((c.bar - 1) * len + c.beat <= b + 1e-6) cur = c;
   return cur;
 }
+// A key goes dark a moment before its note ends, like a finger lifting, so a key struck again
+// (the same chord on every beat) visibly blinks. In beats: 30% of the note, at most 90 ms.
+const releaseGap = (duration, tempo) => Math.min(duration * 0.3, 0.09 * (tempo / 60));
 // Light the notes that should sound at beat b, on the sheet music and on the piano.
 function lightAt(piece, evs, b, announce) {
   const ids = new Set();
   const pitches = new Map();
   const words = { treble: new Set(), bass: new Set() };
   for (const e of evs) {
-    if (b >= e.start - 1e-6 && b < e.end - 1e-6) { ids.add(e.id); for (const p of e.pitches) { pitches.set(p, e.hand); words[e.hand].add(p); } }
+    if (b >= e.start - 1e-6 && b < e.end - 1e-6) {
+      ids.add(e.id);
+      for (const p of e.pitches) words[e.hand].add(p);
+      if (b < e.end - releaseGap(e.end - e.start, piece.tempo)) for (const p of e.pitches) pitches.set(p, pitches.has(p) && pitches.get(p) !== e.hand ? 'both' : e.hand);
+    }
   }
   const chord = chordAt(piece, b);
-  state.practice.staff.setActive(ids, chord ? `${chord.bar}:${chord.beat}` : null);
+  stageLight(ids, chord);
   piano.setGuide(pitches);
   if (announce) {
     const names = (set) => [...set].sort((x, y) => x - y).map(keyName).join(' ');
-    const bar = Math.floor(b / barLen(piece)) + 1;
+    const bar = Math.floor(b / barLen(piece)) + 1 + stage.off;
     $('pr-status').textContent = `Bar ${bar}${chord ? ` · chord ${chord.symbol}` : ''}${words.treble.size ? ` · right hand: ${names(words.treble)}` : ''}${words.bass.size ? ` · left hand: ${names(words.bass)}` : ''}`;
   }
 }
@@ -246,15 +398,17 @@ function clearLights() {
 
 // ---------- mastery (shared by Record, Play-along and Listen)
 const mastery = new Mastery();
-const loopSettings = () => ({ loop: $('pr-loop').checked, target: Number($('pr-master').value), pass: Number($('pr-pass').value) });
-function masteryCard({ clean, detail, rule }) {
+const loopSettings = () => ({ loop: $('pr-loop').checked, target: Number($('pr-master').value), pass: Number($('pr-pass').value), shape: $('pr-shape').value });
+const cleanRule = (pass, shape) => `score ≥ ${pass}%, no wrong keys, no missed notes${shape === 'written' ? ', chords as written' : ''}`;
+const runDetail = (a, reasons) => (reasons.length ? `score ${a.summary.overall}%; still to fix: ${reasons.join(', ')}` : `score ${a.summary.overall}%, right keys and chords`);
+function masteryCard({ clean, detail, rule, note }) {
   const { target } = loopSettings();
   const done = mastery.isMastered(target);
   const last = mastery.history[mastery.history.length - 1];
   return `<div class="panel mastery"><div class="score">${done ? '🎉 Mastered!' : clean ? '✅ Clean run' : '👍 Keep going'}</div>
-    <div class="meta">Run ${last.run}: ${esc(detail)} · clean runs in a row: <span class="dots">${mastery.dots(target)}</span> (goal ${target}, ${esc(rule)})</div>
+    <div class="meta">${stage.section ? `<b>${esc(sectionLabel(stage.section))}</b> · ` : ''}Run ${last.run}: ${esc(detail)} · clean runs in a row: <span class="dots">${mastery.dots(target)}</span> (goal ${target}, ${esc(rule)})</div>
     <div class="meta">History: ${mastery.history.map((h) => `run ${h.run}: ${h.clean ? 'clean' : 'not yet'} (${esc(h.label)})`).join(' · ')}</div>
-    <p>${done ? 'You played it cleanly ' + target + ' times in a row. Try a harder level or a faster tempo.' : loopSettings().loop ? 'Looping: the next run starts automatically. Press the button again to stop.' : 'Loop is off: press the button for another run, or turn on 🔁 Loop until mastered.'}</p></div>`;
+    <p>${done ? 'You played it cleanly ' + target + ' times in a row. Try a harder level or a faster tempo.' : note ? esc(note) : loopSettings().loop ? 'Looping: the next run starts automatically. Press the button again to stop.' : 'Loop is off: press the button for another run, or turn on 🔁 Loop until mastered.'}</p></div>`;
 }
 
 // ---------- play along (the music waits for you; any chord inversion counts)
@@ -263,19 +417,17 @@ const along = { active: false, steps: [], i: 0, fresh: new Set(), runSlips: 0, r
 function alongShow(msg) {
   const step = along.steps[along.i];
   const piece = state.practice.piece;
-  state.practice.staff.setPlayhead(step.bar - 1, step.beat);
-  state.practice.staff.setActive(new Set(step.ids), step.chordKey);
+  stagePlayhead(step.bar - 1, step.beat);
+  stageLight(step.ids, step.chord);
   piano.setGuide($('pr-guide').checked ? step.pitches : new Map());
   $('pr-status').innerHTML = `<span class="step">Step ${along.i + 1} of ${along.steps.length}</span> ${esc(describeStep(step, piece.key))}${msg ? `<div class="sub">${esc(msg)}</div>` : '<div class="sub">Play the keys and hold them together. Any inversion or octave is fine.</div>'}`;
   $('pr-progress').firstElementChild.style.width = `${(along.i / along.steps.length) * 100}%`;
 }
 
 function alongStart(fresh = true) {
-  const piece = state.practice.piece;
-  if (!piece) throw new ApiClientError('Choose a piece first.', { hint: 'Pick one from the Piece menu.' });
   if (recorder.active) throw new ApiClientError('A recording is in progress.', { hint: 'Press Stop first.' });
   if (listening) listening();
-  along.steps = buildSteps(piece);
+  along.steps = buildSteps(beginStage());
   if (!along.steps.length) throw new ApiClientError('This piece has no notes to play along with.', { hint: 'Choose a piece that has notes.' });
   if (fresh) { mastery.reset(); $('pr-feedback').innerHTML = ''; }
   Object.assign(along, { active: true, i: 0, runSlips: 0 });
@@ -327,7 +479,7 @@ $('pr-along').onclick = guard(async () => { if (along.active) alongStop(); else 
 let listening = null;
 let listenStopped = false;
 function startListen() {
-  const piece = { ...state.practice.piece, tempo: Number($('pr-tempo').value) };
+  const piece = { ...beginStage(), tempo: Number($('pr-tempo').value) };
   if (!(piece.tempo >= 20 && piece.tempo <= 300)) throw new ApiClientError('Tempo must be between 20 and 300 BPM.', { hint: 'Change the Tempo box.' });
   const evs = schedule(piece);
   const len = barLen(piece);
@@ -335,7 +487,7 @@ function startListen() {
   label();
   listening = playPiece(piece, {
     metronome: () => $('pr-metro').checked,
-    onBeat: (b) => { state.practice.staff.setPlayhead(Math.floor(b / len), b % len); lightAt(piece, evs, b, true); },
+    onBeat: (b) => { stagePlayhead(Math.floor(b / len), b % len); lightAt(piece, evs, b, true); },
     onDone: () => {
       listening = null; state.practice.staff.clearPlayhead(); clearLights(); $('pr-status').textContent = '';
       if (loopSettings().loop && !listenStopped) { try { startListen(); return; } catch (e) { showError(e); } }
@@ -455,7 +607,18 @@ $('pr-rec-info').addEventListener('click', guard(async (e) => {
 }));
 
 let recLoopTimer = null;
+// While recording, hide everything but the sheet music, the keyboard, the status line and the
+// Stop and Metronome controls, so the music gets the screen.
+function focusMode(on) {
+  document.body.classList.toggle('focus-mode', on);
+  if (on && !$('view-practice').hidden) {
+    const header = document.querySelector('header');
+    const top = $('pr-status').getBoundingClientRect().top + window.scrollY - (header ? header.getBoundingClientRect().height : 0) - 8;
+    window.scrollTo({ top: Math.max(0, top), behavior: 'smooth' });
+  }
+}
 function cancelRecLoop(message) {
+  focusMode(false);
   clearTimeout(recLoopTimer); recLoopTimer = null;
   $('pr-record').textContent = '● Record'; $('pr-record').classList.remove('on');
   $('pr-status').textContent = message || '';
@@ -465,50 +628,58 @@ async function startRecording({ continuing = false } = {}) {
   const btn = $('pr-record');
   if (listening) { listenStopped = true; listening(); }
   if (along.active) alongStop();
-  const piece = state.practice.piece;
-  if (!piece) throw new ApiClientError('Choose a piece before recording.', { hint: 'Pick one from the Piece menu.' });
+  const full = state.practice.piece;
+  if (!full) throw new ApiClientError('Choose a piece before recording.', { hint: 'Pick one from the Piece menu.' });
+  const piece = beginStage();
+  const section = stage.section;
   const tempo = Number($('pr-tempo').value);
   const countIn = Number($('pr-count').value);
   if (!(tempo >= 20 && tempo <= 300)) throw new ApiClientError('Tempo must be between 20 and 300 BPM.', { hint: 'Change the Tempo box.' });
   if (!Number.isInteger(countIn) || countIn < 0 || countIn > 8) throw new ApiClientError('Count-in must be a whole number from 0 to 8 beats.', { hint: 'Change the Count-in box.' });
   const len = barLen(piece);
   const recEvs = schedule(piece);
+  const pieceBeats = piece.measures.length * len;
+  const continuous = $('pr-continuous').checked;
   if (!continuing) { mastery.reset(); $('pr-feedback').innerHTML = ''; }
   state.practice.analysis = null; drawPractice();
-  btn.textContent = '■ Stop'; btn.classList.add('on');
+  btn.textContent = '■ Stop'; btn.classList.add('on'); focusMode(true);
   recInfoRecording(piece);
   recorder.start({
-    tempo, beatsPerBar: piece.timeSignature[0], countInBeats: countIn, totalBeats: piece.measures.length * len, metronome: () => $('pr-metro').checked, // checked live, so switching it off takes effect immediately
+    tempo, beatsPerBar: piece.timeSignature[0], countInBeats: countIn, totalBeats: continuous ? undefined : pieceBeats, metronome: () => $('pr-metro').checked, // checked live, so switching it off takes effect immediately
     onBeat: (b, counting) => {
       const c = $('rec-count'); if (c) c.textContent = recorder.noteCount();
-      $('pr-status').textContent = counting ? `Count-in… ${Math.ceil(-b)}` : `Recording${mastery.runs ? ` (run ${mastery.runs + 1})` : ''}: bar ${Math.min(piece.measures.length, Math.floor(b / len) + 1)}`;
+      const pos = continuous ? loopPosition(b, pieceBeats) : { pass: 0, beat: b };
+      $('pr-status').textContent = counting ? `Count-in… ${Math.ceil(-b)}`
+        : continuous ? `♾ Looping${section ? ` ${sectionLabel(section).toLowerCase()}` : ''}, time through ${pos.pass + 1}: bar ${Math.floor(pos.beat / len) + 1 + stage.off}. Keep playing; press Stop when you are done.`
+        : `Recording${mastery.runs ? ` (run ${mastery.runs + 1})` : ''}: bar ${Math.min(piece.measures.length, Math.floor(b / len) + 1) + stage.off}${!section ? '' : section.fromBar === section.toBar ? ' (just this bar)' : ` of ${sectionLabel(section).toLowerCase()}`}`;
       if (!counting) {
-        state.practice.staff.setPlayhead(Math.floor(b / len), b % len);
-        if ($('pr-guide').checked) lightAt(piece, recEvs, b, false);
+        stagePlayhead(Math.floor(pos.beat / len), pos.beat % len);
+        if ($('pr-guide').checked) lightAt(piece, recEvs, pos.beat, false);
       } else clearLights();
     },
-    onStop: guard(async ({ events, startedAt }) => {
-      btn.textContent = '● Record'; btn.classList.remove('on');
+    onStop: guard(async ({ events, startedAt, stoppedMs }) => {
+      btn.textContent = '● Record'; btn.classList.remove('on'); focusMode(false);
       state.practice.staff.clearPlayhead();
       clearLights();
       if (!events.length) {
         $('pr-status').textContent = ''; recInfoIdle();
         throw new MidiError('No notes were captured.', 'Check that your MIDI keyboard is connected (open the MIDI ⚙ menu in the top corner) or play with the computer keys A S D F G H J K, and that you started playing after the count-in.');
       }
+      if (continuous) { await finishLoopTake({ piece: full, section, tempo, startedAt, events, stoppedMs, pieceBeats }); return; }
       $('pr-status').textContent = 'Saving and analyzing…';
-      const rec = await api.post('/recordings', { title: `Take ${new Date().toLocaleString()}`, pieceId: piece.id, tempo, startedAt, events });
+      const rec = await api.post('/recordings', { title: `Take ${new Date().toLocaleString()}${section ? ` · ${sectionLabel(section).toLowerCase()}` : ''}`, pieceId: full.id, tempo, startedAt, events, section });
       const a = await api.post(`/recordings/${rec.id}/analyze`, {});
       state.practice.analysis = a;
       $('pr-status').textContent = `Score: ${a.summary.overall}%`;
       drawPractice(); showAnalysis(a);
-      recInfoSaved(rec, piece, a);
-      history.replaceState(null, '', `#practice/${piece.id}/recording/${rec.id}`);
+      recInfoSaved(rec, full, a);
+      history.replaceState(null, '', `#practice/${full.id}/recording/${rec.id}`);
 
-      // mastery: a run is clean when the score reaches the pass mark
-      const { loop, target, pass } = loopSettings();
-      const clean = a.summary.overall >= pass;
+      // mastery: a run is clean when timing, keys, notes and chords are all right
+      const { loop, target, pass, shape } = loopSettings();
+      const { clean, reasons } = recordClean(a, { pass, shape });
       mastery.finish({ clean, label: `${a.summary.overall}%` });
-      $('pr-feedback').insertAdjacentHTML('afterbegin', masteryCard({ clean, detail: `score ${a.summary.overall}% (pass mark ${pass}%)`, rule: `score ≥ ${pass}%` }));
+      $('pr-feedback').insertAdjacentHTML('afterbegin', masteryCard({ clean, detail: runDetail(a, reasons), rule: cleanRule(pass, shape) }));
       const next = mastery.next({ loop, target });
       if (next === 'mastered') { toast('Mastered! 🎉'); return; }
       if (next === 'stop') return;
@@ -523,12 +694,271 @@ async function startRecording({ continuing = false } = {}) {
   });
 }
 
+// A continuous take is cut into one take per time through the piece; each is saved and scored.
+async function finishLoopTake({ piece, section, tempo, startedAt, events, stoppedMs, pieceBeats }) {
+  const beatMs = 60000 / tempo;
+  const passMs = pieceBeats * beatMs;
+  const all = splitPasses(events, { passMs, beatMs });
+  // a last time through that covers less than half the piece would only score as "missed notes"
+  const kept = all.filter((p, i) => all.length === 1 || i < all.length - 1 || passCoverage(p.pass, stoppedMs, passMs) >= 0.5);
+  const dropped = all.length - kept.length;
+  const { pass, shape } = loopSettings();
+  const stamp = new Date().toLocaleString();
+  const results = [];
+  for (const [i, p] of kept.entries()) {
+    $('pr-status').textContent = `Saving and analyzing time through ${i + 1} of ${kept.length}…`;
+    const rec = await api.post('/recordings', { title: `Take ${stamp}${section ? ` · ${sectionLabel(section).toLowerCase()}` : ''} · loop ${p.pass + 1}`, pieceId: piece.id, tempo, startedAt, events: p.events, section });
+    const a = await api.post(`/recordings/${rec.id}/analyze`, {});
+    const verdict = recordClean(a, { pass, shape });
+    results.push({ p, rec, a, verdict });
+    mastery.finish({ clean: verdict.clean, label: `${a.summary.overall}%` });
+  }
+  const last = results[results.length - 1];
+  const best = results.reduce((x, y) => (y.a.summary.overall > x.a.summary.overall ? y : x));
+  state.practice.analysis = last.a;
+  drawPractice(); showAnalysis(last.a);
+  recInfoSaved(last.rec, piece, last.a);
+  history.replaceState(null, '', `#practice/${piece.id}/recording/${last.rec.id}`);
+  const lastClean = last.verdict.clean;
+  const scores = results.map(({ p, a, verdict }) => `<li>Time ${p.pass + 1}: <b>${a.summary.overall}%</b>${verdict.clean ? ' ✅' : ''}</li>`).join('');
+  $('pr-feedback').insertAdjacentHTML('afterbegin', `<div class="panel loopsum"><div class="score">♾ ${results.length} time${results.length > 1 ? 's' : ''} through</div>
+    <div class="meta">Best ${best.a.summary.overall}% (time ${best.p.pass + 1}) · each one is saved as its own recording. The staff shows the last one.${dropped ? ' The unfinished last time through (less than half the piece) was not saved.' : ''}</div>
+    <ol class="loopscores">${scores}</ol></div>`
+    + masteryCard({ clean: lastClean, detail: runDetail(last.a, last.verdict.reasons), rule: cleanRule(pass, shape), note: 'Press ● Record to loop again.' }));
+  $('pr-status').textContent = `Done: ${results.length} time${results.length > 1 ? 's' : ''} through, best ${best.a.summary.overall}%.`;
+  if (mastery.isMastered(loopSettings().target)) toast('Mastered! 🎉');
+}
+
 $('pr-record').onclick = guard(async () => {
   if (recorder.active) { recorder.stop(); return; }
   if (recLoopTimer) { cancelRecLoop('Loop cancelled.'); return; }
   await startRecording();
 });
 api.get('/health').then((h) => { state.recordingsDir = h.recordingsDir; if (!recorder.active) recInfoIdle(); }).catch(() => recInfoIdle());
+
+// ---------- freeplay: riff freely, then build a lesson from the riff
+const riffState = { rec: null, about: null, ts: [4, 4], align: 'bar' };
+let riffPlayback = null;
+const fpTs = () => $('fp-ts').value.split('/').map(Number);
+
+async function showFreeplay(recordingId) {
+  if (!state.keyList) state.keyList = (await api.get('/progressions')).keys;
+  await loadChallenges();
+  if (!recordingId || (riffState.rec && riffState.rec.id === recordingId)) { if (riffState.rec) renderRiff(); return; }
+  const rec = await api.get(`/recordings/${recordingId}`);
+  $('fp-tempo').value = rec.tempo;
+  await readRiffInto(rec, { ts: fpTs(), align: 'bar' });
+}
+
+async function readRiffInto(rec, { ts, align, key, challenge = null }) {
+  $('fp-status').textContent = challenge ? 'Checking your chords against the challenge…' : 'Finding the key, chords and rhythms…';
+  const about = await api.post(`/recordings/${rec.id}/riff`, { timeSignature: ts, align, ...(key && !challenge ? { key } : {}), ...(challenge ? { challenge: { id: challenge.id, key: challenge.key } } : {}) });
+  if (about.challenge) saveChallengeResult(about.challenge);
+  Object.assign(riffState, { rec, about, ts, align });
+  $('fp-status').textContent = '';
+  renderRiff();
+}
+
+function renderRiff() {
+  const { rec, about } = riffState;
+  const secs = rec.events.length ? (Math.max(...rec.events.map((e) => e.offMs)) - Math.min(...rec.events.map((e) => e.onMs))) / 1000 : 0;
+  const choices = practiceChoices({ tags: [`level-${about.level}`] }, rec.tempo);
+  const levelWords = ['', 'steady quarters', 'eighths', 'dotted & syncopated', 'sixteenths & rests'];
+  const keys = state.keyList || [about.key];
+  $('fp-result').innerHTML = `${about.challenge ? challengeResultHtml(about.challenge) : ''}<div class="panel riff">
+    <div class="score">🎸 ${esc(rec.title)}</div>
+    <div class="meta">${about.notes} notes · ${secs.toFixed(1)} s · ${about.bars} bar${about.bars === 1 ? '' : 's'} at ${rec.tempo} BPM in ${about.timeSignature.join('/')}</div>
+    <dl class="riff-facts">
+      <dt>Key</dt><dd><select id="fp-key" title="Detected from your notes; change it if it sounds wrong">${keys.map((k) => `<option${k === about.key ? ' selected' : ''}>${esc(k)}</option>`).join('')}</select> <span class="meta">${esc(keyInfo(about.key, about.chords).name)}${about.mode && about.mode.mode === 'minor' ? `, heard as <b>${esc(about.mode.name)}</b>` : ''} · detected: ${esc(about.key)}</span></dd>
+      <dt>Chords</dt><dd class="riff-chords">${about.chords.map((c, i) => `<span class="chip"><small>bar ${i + 1}</small> <b>${esc(c)}</b></span>`).join(' ')}</dd>
+      ${riffShapesHtml(about.shapes)}
+      <dt>Rhythm</dt><dd>level ${about.level} (${esc(levelWords[about.level])}) · ${about.figures.slice(0, 3).map((f) => `${esc(f.figure)} ×${f.count}`).join(', ')}</dd>
+    </dl>
+    <div class="actions"><button id="fp-play">▶ Play back</button><a class="btn" href="/api/v1/recordings/${esc(rec.id)}/midi" download>⬇ .mid</a>
+      <label class="inline small-label" title="Use this when you did not play to the metronome"><input id="fp-align" type="checkbox"${riffState.align === 'first-note' ? ' checked' : ''}> my first note is beat 1</label></div>
+    <h3>Build a lesson from this riff</h3>
+    <div class="lesson-options">
+      <div><button class="primary" data-riff="notate">🎼 Practise my riff as played</button><div class="meta">Your riff as sheet music with its chords, ready to Listen, Play along and Record.</div></div>
+      <div><div class="seg" role="group" aria-label="Lesson level">${choices.map((c) => `<button class="${c.id === 'same' ? 'primary' : ''}" data-riff="lesson" data-level="${c.difficulty}" data-tempo="${c.tempo}" data-voicing="${c.id === 'harder' ? 'other-inversions' : 'as-played'}">${c.id === 'easier' ? '⬇ ' : c.id === 'harder' ? '⬆ ' : ''}${esc(c.label)}<small>${esc(c.change)} · ${c.id === 'harder' ? 'other inversions' : 'your chord shapes'}</small></button>`).join('')}</div>
+        <div class="meta">A new exercise on your chords (${esc(about.chords.filter((c, i, a) => i === 0 || c !== a[i - 1]).slice(0, 8).join(' '))}) that reuses your riff's rhythms.</div></div>
+    </div></div>`;
+  $('fp-play').onclick = guard(() => toggleRiffPlayback());
+  $('fp-key').onchange = guard(() => readRiffInto(rec, { ts: riffState.ts, align: riffState.align, key: $('fp-key').value }));
+  $('fp-align').onchange = guard(() => readRiffInto(rec, { ts: riffState.ts, align: $('fp-align').checked ? 'first-note' : 'bar', key: $('fp-key').value, challenge: about.challenge ? challenges.active : null }));
+  renderActiveChallenge();
+  const again = $('fp-result').querySelector('[data-ch-again]');
+  if (again) again.onclick = () => { startChallenge(again.dataset.chAgain); };
+  for (const b of document.querySelectorAll('#fp-result [data-riff]')) b.onclick = guard(() => buildRiffLesson(b.dataset.riff, Number(b.dataset.level), Number(b.dataset.tempo), b.dataset.voicing));
+}
+
+async function buildRiffLesson(mode, level, tempo, voicing = 'as-played') {
+  const { rec, ts, align } = riffState;
+  const body = { mode, timeSignature: ts, align, key: $('fp-key').value };
+  if (mode === 'lesson') Object.assign(body, { difficulty: level, tempo, voicing });
+  const res = await api.post(`/recordings/${rec.id}/riff`, body);
+  const chordList = res.riff.chords.filter((c, i, a) => i === 0 || c !== a[i - 1]).slice(0, 8).join(' ');
+  const note = mode === 'notate'
+    ? `Your riff as played (rounded to eighth notes) · key ${res.riff.key} · chords ${chordList}`
+    : `Lesson from your riff · key ${res.riff.key} · chords ${chordList} · level ${res.meta.difficulty}, ${res.piece.tempo} BPM${res.meta.riffRhythms.length ? ` · your rhythms: ${res.meta.riffRhythms.join(', ')}` : ''}${res.meta.voicing && res.meta.voicing.shapes ? ` · ${voicing === 'other-inversions' ? 'other inversions' : 'your chord shapes'}: ${Object.entries(res.meta.voicing.shapes).map(([sym, l]) => `${sym} ${l.join(' / ')}${res.meta.voicing.bass && res.meta.voicing.bass[sym] ? `, LH ${res.meta.voicing.bass[sym]}` : ''}`).join(' · ')}` : ''}`;
+  state.draft = { piece: res.piece, meta: res.meta || null, source: mode === 'notate' ? 'riff-notated' : 'riff', note };
+  location.hash = '#generate';
+  toast(mode === 'notate' ? 'Your riff as sheet music: Listen, then save it to practise.' : 'Lesson ready: Listen, then save it to practise.');
+}
+
+function toggleRiffPlayback() {
+  if (riffPlayback) { riffPlayback(); return; }
+  const evs = riffState.rec.events;
+  if (!evs.length) return;
+  const c = audioCtx();
+  const bus = c.createGain(); bus.connect(c.destination);
+  const first = Math.min(...evs.map((e) => e.onMs));
+  const t0 = c.currentTime + 0.1;
+  for (const e of evs) tone(c, t0 + (e.onMs - first) / 1000, e.note, (e.offMs - e.onMs) / 1000, 0.12, bus);
+  const endMs = Math.max(...evs.map((e) => e.offMs)) - first;
+  const startPerf = performance.now() + 100;
+  const timer = setInterval(() => {
+    const t = c.state === 'running' ? (c.currentTime - outputDelay(c) - t0) * 1000 : performance.now() - startPerf; // as heard
+    if (t > endMs + 200) { stop(); return; }
+    piano.setGuide(new Map(evs.filter((e) => e.onMs - first <= t && e.offMs - first - Math.min(90, (e.offMs - e.onMs) * 0.3) > t).map((e) => [e.note, e.note < 60 ? 'bass' : 'treble'])));
+  }, 15);
+  const stop = () => {
+    clearInterval(timer); bus.gain.value = 0; bus.disconnect(); piano.setGuide(new Map()); riffPlayback = null;
+    if ($('fp-play')) $('fp-play').textContent = '▶ Play back';
+  };
+  riffPlayback = stop;
+  $('fp-play').textContent = '■ Stop';
+}
+
+$('fp-record').onclick = guard(async () => {
+  const btn = $('fp-record');
+  if (recorder.active) { recorder.stop(); return; }
+  if (riffPlayback) riffPlayback();
+  const tempo = Number($('fp-tempo').value);
+  const countIn = Number($('fp-count').value);
+  const ts = fpTs();
+  if (!(tempo >= 20 && tempo <= 300)) throw new ApiClientError('Tempo must be between 20 and 300 BPM.', { hint: 'Change the Tempo box.' });
+  if (!Number.isInteger(countIn) || countIn < 0 || countIn > 8) throw new ApiClientError('Count-in must be a whole number from 0 to 8 beats.', { hint: 'Change the Count-in box.' });
+  const metro = $('fp-metro').checked;
+  const len = (ts[0] * 4) / ts[1];
+  btn.textContent = '■ Stop'; btn.classList.add('on'); focusMode(true);
+  const started = performance.now();
+  recorder.start({
+    tempo, beatsPerBar: ts[0], countInBeats: countIn, totalBeats: undefined, metronome: () => $('fp-metro').checked,
+    onBeat: (b, counting) => {
+      const t = Math.max(0, (performance.now() - started) / 1000 - (countIn * 60) / tempo);
+      const ch = challenges.active;
+      const barNo = Math.floor(Math.max(0, b) / len);
+      const target = ch ? ` · 🎯 play <b>${esc(ch.chords[barNo % ch.chords.length])}</b> <span class="meta">(next ${esc(ch.chords[(barNo + 1) % ch.chords.length])})</span>` : '';
+      $('fp-status').innerHTML = counting ? `Count-in… ${Math.ceil(-b)}${ch ? ` · first chord: <b>${esc(ch.chords[0])}</b>` : ''}` : `🎸 Recording · bar ${barNo + 1}${target} · ${recorder.noteCount()} notes · ${Math.floor(t / 60)}:${String(Math.floor(t % 60)).padStart(2, '0')}. Press Stop when you are done.`;
+    },
+    onStop: guard(async ({ events, startedAt }) => {
+      btn.textContent = '● Record riff'; btn.classList.remove('on'); focusMode(false);
+      if (!events.length) {
+        $('fp-status').textContent = '';
+        throw new MidiError('No notes were captured.', 'Check that your MIDI keyboard is connected (open the MIDI ⚙ menu in the top corner) or play with the computer keys A S D F G H J K.');
+      }
+      $('fp-status').textContent = 'Saving your riff…';
+      const rec = await api.post('/recordings', { title: `Riff ${new Date().toLocaleString()}`, pieceId: null, tempo, startedAt, events });
+      history.replaceState(null, '', `#freeplay/${rec.id}`);
+      await readRiffInto(rec, { ts, align: metro ? 'bar' : 'first-note', challenge: challenges.active });
+      toast(challenges.active ? 'Riff saved and checked against the challenge.' : 'Riff saved. Build a lesson from it below.');
+    }),
+  });
+});
+
+// ---------- freeplay challenges: common progressions to riff on
+const challenges = { list: [], active: null, key: localStorage.getItem('fp-ch-key') || 'C' };
+const bestKey = (id, key) => `${id}@${key}`;
+const loadBest = () => { try { return JSON.parse(localStorage.getItem('fp-ch-best') || '{}'); } catch { return {}; } };
+function saveChallengeResult(r) {
+  const best = loadBest();
+  const k = bestKey(r.id, r.key);
+  const prev = best[k];
+  const score = r.passed ? 1 : r.matched / Math.max(1, Math.max(r.total, r.expected.length));
+  if (!prev || score > prev.score) best[k] = { score, passed: r.passed, matched: r.matched, total: r.total, at: new Date().toISOString() };
+  localStorage.setItem('fp-ch-best', JSON.stringify(best));
+  renderChallengeCards();
+}
+async function loadChallenges() {
+  if (!$('fp-ch-key').options.length) {
+    $('fp-ch-key').innerHTML = (state.keyList || ['C']).map((k) => `<option${k === challenges.key ? ' selected' : ''}>${esc(k)}</option>`).join('');
+    $('fp-ch-key').onchange = guard(() => setChallengeKey($('fp-ch-key').value));
+  }
+  challenges.list = (await api.get(`/challenges?key=${encodeURIComponent(challenges.key)}`)).items;
+  renderChallengeCards();
+}
+// change the key of all challenges, keeping the one being tried
+async function setChallengeKey(key) {
+  challenges.key = key;
+  localStorage.setItem('fp-ch-key', key);
+  $('fp-ch-key').value = key;
+  const activeId = challenges.active && challenges.active.id;
+  await loadChallenges();
+  challenges.active = activeId ? challenges.list.find((c) => c.id === activeId) || null : null;
+  renderActiveChallenge(); renderChallengeCards();
+}
+function renderChallengeCards() {
+  const best = loadBest();
+  $('fp-cards').innerHTML = challenges.list.map((c) => {
+    const b = best[bestKey(c.id, c.key)];
+    const result = b ? (b.passed ? '<span class="ch-done">✓ Passed</span>' : `<span class="meta">best ${b.matched}/${Math.max(b.total, c.chords.length)} bars</span>`) : '';
+    return `<div class="card ch-card${challenges.active && challenges.active.id === c.id ? ' active' : ''}${b && b.passed ? ' passed' : ''}">
+      <div class="ch-head"><strong>${esc(c.name)}</strong><span class="stars" title="Difficulty ${c.level} of 4">${'★'.repeat(c.level)}${'☆'.repeat(4 - c.level)}</span></div>
+      <div class="ch-chords">${c.chords.map((x) => `<span class="chip"><b>${esc(x)}</b></span>`).join('<span class="arrow">→</span>')}</div>
+      <div class="meta">${esc(c.why)}</div>
+      <div class="meta">💡 ${esc(c.tip)}</div>
+      <div class="actions"><button class="small primary" data-ch="${esc(c.id)}">🎯 Try it</button> ${result}</div></div>`;
+  }).join('');
+  for (const btn of $('fp-cards').querySelectorAll('[data-ch]')) btn.onclick = () => startChallenge(btn.dataset.ch);
+}
+function startChallenge(id) {
+  challenges.active = challenges.list.find((c) => c.id === id) || null;
+  if (challenges.active && !$('fp-metro').checked) $('fp-metro').checked = true; // bars line up with the click
+  renderActiveChallenge(); renderChallengeCards();
+  window.scrollTo({ top: 0, behavior: 'smooth' });
+}
+function renderActiveChallenge() {
+  const c = challenges.active;
+  $('fp-challenge-active').innerHTML = c ? `<div class="panel ch-active"><div>🎯 <b>Challenge: ${esc(c.name)}</b> in <select id="fp-ch-banner-key" aria-label="Challenge key">${(state.keyList || [c.key]).map((k) => `<option${k === c.key ? ' selected' : ''}>${esc(k)}</option>`).join('')}</select>. Play ${c.chords.map((x) => `<b>${esc(x)}</b>`).join(' → ')}, one chord per bar, starting on the first beat after the count-in. Repeat it as often as you like.</div>
+    <div class="meta">💡 ${esc(c.tip)} Then press <b>● Record riff</b>.</div><div class="actions">${riffState && riffState.rec ? `<button class="small" id="fp-ch-check" title="Score the riff shown below against this challenge and key">✓ Check the riff below against it</button>` : ''}<button class="small" id="fp-ch-leave">✕ Leave challenge</button></div></div>` : '';
+  if (c) {
+    $('fp-ch-leave').onclick = () => { challenges.active = null; renderActiveChallenge(); renderChallengeCards(); };
+    $('fp-ch-banner-key').onchange = guard(() => setChallengeKey($('fp-ch-banner-key').value));
+    if ($('fp-ch-check')) $('fp-ch-check').onclick = guard(() => readRiffInto(riffState.rec, { ts: riffState.ts, align: riffState.align, challenge: challenges.active }));
+  }
+}
+const INV_SHORT = { 'root position': 'root', '1st inversion': '1st inv', '2nd inversion': '2nd inv', '3rd inversion': '3rd inv' };
+// one bar's voicing in words: right-hand keys with the inversion, left-hand keys
+function voicingText(v, { short = false } = {}) {
+  if (!v) return '';
+  const rh = v.trebleNames.length ? `RH ${v.trebleNames.join(' ')}${v.inversion ? ` (${short ? INV_SHORT[v.inversion] : v.inversion})` : ''}` : '';
+  const lh = v.bassNames.length ? `LH ${v.bassNames.join(' ')}${v.bassRole && v.bassRole !== 'root' ? ` (${v.bassRole} in bass)` : ''}` : '';
+  return [rh, lh].filter(Boolean).join(' · ');
+}
+function challengeResultHtml(r) {
+  const per = r.expected.length;
+  const rows = [];
+  for (let i = 0; i < r.bars.length; i += per) rows.push(r.bars.slice(i, i + per));
+  const cell = (b) => `<td class="${b.ok ? 'good' : 'bad'}" title="Bar ${b.bar}: expected ${esc(b.expected)}, heard ${esc(b.heard || 'nothing')}${b.voicing ? ` · ${esc(voicingText(b.voicing))}${b.voicing.other.length ? ` · other keys ${esc(b.voicing.other.join(' '))}` : ''}` : ''}">
+    <div><small>bar ${b.bar}</small> <b>${esc(b.heard || '–')}</b>${b.ok ? ' ✓' : ` <small>→ ${esc(b.expected)}</small>`}</div>
+    ${b.voicing && b.voicing.trebleNames.length ? `<div class="v-rh">${esc(b.voicing.trebleNames.join(' '))}${b.voicing.inversion ? ` <span class="inv-tag">${esc(INV_SHORT[b.voicing.inversion])}</span>` : ''}</div>` : ''}
+    ${b.voicing && b.voicing.bassNames.length ? `<div class="v-lh">LH ${esc(b.voicing.bassNames.join(' '))}${b.voicing.bassRole && b.voicing.bassRole !== 'root' ? ` <span class="inv-tag">${esc(b.voicing.bassRole)} in bass</span>` : ''}</div>` : ''}</td>`;
+  return `<div class="panel ch-result ${r.passed ? 'ok' : ''}"><div class="score">${r.passed ? '🏆 Challenge passed!' : '🎯 Not yet'}</div>
+    <div>${esc(r.message)}</div>
+    <div class="tablewrap"><table class="ch-grid"><tr><th></th>${r.expected.map((c) => `<th>${esc(c)}</th>`).join('')}</tr>
+      ${rows.map((row, i) => `<tr><th class="meta">${i + 1}×</th>${row.map(cell).join('')}${'<td></td>'.repeat(per - row.length)}</tr>`).join('')}</table></div>
+    <div class="meta">Each cell: the chord heard, the right-hand keys with their inversion (root, 1st inv, 2nd inv) and octave, and the left-hand keys. Hover for details.</div>
+    <div class="actions"><button class="small primary" data-ch-again="${esc(r.id)}">↻ Try again</button></div></div>`;
+}
+// every chord shape used in a riff, grouped by chord
+function riffShapesHtml(shapes) {
+  if (!shapes || !shapes.length) return '';
+  const by = new Map();
+  for (const sh of shapes) { if (!by.has(sh.symbol)) by.set(sh.symbol, []); by.get(sh.symbol).push(sh); }
+  const line = (sh) => `${sh.trebleNames.length ? `RH <b>${esc(sh.trebleNames.join('-'))}</b>${sh.inversion ? ` <span class="inv-tag">${esc(sh.inversion)}</span>` : ''}` : ''}${sh.bassNames.length ? ` · LH <b>${esc(sh.bassNames.join('-'))}</b>${sh.bassRole && sh.bassRole !== 'root' ? ` (${esc(sh.bassRole)} in bass)` : ''}` : ''} <span class="meta">${sh.bars.length} bar${sh.bars.length === 1 ? '' : 's'}</span>`;
+  return `<dt>Chord shapes</dt><dd><table class="shape-table">${[...by].map(([sym, list]) => `<tr><th>${esc(sym)}</th><td>${line(list[0])}${list.length > 1 ? `<details><summary class="meta">${list.length - 1} other shape${list.length === 2 ? '' : 's'} (octaves / inversions)</summary>${list.slice(1).map((x) => `<div>${line(x)}</div>`).join('')}</details>` : ''}</td></tr>`).join('')}</table>
+    <div class="meta">Your most used shape first. ⬇ Easier and Same level lessons use it, with your left-hand octave; ⬆ Harder uses the inversions you did not play.</div></dd>`;
+}
 
 // ---------- recordings
 async function showRecordings() {
@@ -538,7 +968,7 @@ async function showRecordings() {
   $('rec-list').innerHTML = `<table><tr><th>Take</th><th>Piece</th><th>Tempo</th><th>Notes</th><th>Actions</th></tr>${recs.items.map((r) => `
     <tr data-id="${r.id}"><td>${esc(r.title)}<div class="meta">${new Date(r.createdAt).toLocaleString()}</div>${r.file ? `<div class="meta mono" title="${esc(r.file.path)}">${esc(r.file.name)}</div>` : ''}</td>
     <td>${r.pieceId && byId[r.pieceId] ? esc(byId[r.pieceId].title) : '<span class="meta">none</span>'}</td><td>${r.tempo}</td><td>${r.events.length}</td>
-    <td class="actions"><button class="small primary" data-act="view">View / analyze</button><a class="btn small" href="/api/v1/recordings/${esc(r.id)}/midi" download title="Download as a .mid file">⬇ .mid</a><button class="small" data-act="notate">Notate</button><button class="small" data-act="gen">Generate from this</button><button class="small" data-act="rename">Rename</button><button class="small danger" data-act="del">Delete</button></td></tr>`).join('')}</table>`;
+    <td class="actions"><button class="small primary" data-act="view">View / analyze</button><a class="btn small" href="/api/v1/recordings/${esc(r.id)}/midi" download title="Download as a .mid file">⬇ .mid</a>${r.pieceId ? '' : '<button class="small" data-act="riff" title="Find its key and chords and build a lesson from it">🎸 Riff lesson</button>'}<button class="small" data-act="notate">Notate</button><button class="small" data-act="gen">Generate from this</button><button class="small" data-act="rename">Rename</button><button class="small danger" data-act="del">Delete</button></td></tr>`).join('')}</table>`;
   state.recs = Object.fromEntries(recs.items.map((r) => [r.id, r]));
   state.pieceMap = byId;
 }
@@ -565,6 +995,7 @@ $('rec-list').addEventListener('click', guard(async (e) => {
     location.hash = '#generate';
   }
   if (act === 'gen') location.hash = `#generate/${id}`;
+  if (act === 'riff') location.hash = `#freeplay/${id}`;
   if (act === 'rename') {
     const title = prompt('New name for this take:', rec.title);
     if (title) { await api.patch(`/recordings/${id}`, { title }); await showRecordings(); }
@@ -622,8 +1053,9 @@ $('gen-form').addEventListener('submit', guard(async (e) => {
 function drawDraft() {
   const { piece, meta, source } = state.draft;
   $('gen-result').innerHTML = `<div class="panel"><div class="bar"><div><strong>${esc(piece.title)}</strong>
-    <div class="meta">${source === 'generated' ? `Seed ${meta.seed}` + (meta.weakFiguresTargeted.length ? ` · drills: ${meta.weakFiguresTargeted.map(esc).join(', ')}` : '') : 'Notated from your recording (quantized to eighth notes; chords not detected)'}</div></div>
-    <div class="actions"><button id="dr-listen">▶ Listen</button><button class="primary" id="dr-save">Save to library &amp; practice</button></div></div>
+    <div class="meta">${state.draft.note ? esc(state.draft.note) : source === 'generated' ? `Seed ${meta.seed}` + (meta.weakFiguresTargeted.length ? ` · drills: ${meta.weakFiguresTargeted.map(esc).join(', ')}` : '') : 'Notated from your recording (quantized to eighth notes; chords not detected)'}</div></div>
+    <div class="actions">${String(source).startsWith('riff') && riffState.rec ? `<a class="btn" href="#freeplay/${esc(riffState.rec.id)}">← Back to my riff</a>` : ''}<button id="dr-listen">▶ Listen</button><button class="primary" id="dr-save">Save to library &amp; practice</button></div></div>
+    ${keyInfoHtml(piece)}
     <div id="dr-staff" class="staffbox"></div></div>`;
   const staff = renderStaff($('dr-staff'), piece);
   let stop = null;
@@ -655,6 +1087,11 @@ document.addEventListener('click', (e) => { if (!e.target.closest('.popover, .co
 document.addEventListener('keydown', (e) => { if (e.key === 'Escape') closePopovers(); });
 // show the quick-start once, on the very first visit to Practice
 if (!localStorage.getItem('help-seen') && location.hash.startsWith('#practice')) { localStorage.setItem('help-seen', '1'); togglePopover('help-btn', 'pop-help', true); }
+
+// bar range: changing it re-shades the sheet music and starts the mastery count again
+for (const id of ['pr-from', 'pr-to']) $(id).addEventListener('change', () => { if (recorder.active || along.active || listening) toast('The new bars apply from the next run.'); onSectionChange(); });
+$('pr-allbars').onclick = () => setSection('', '');
+$('pr-shape').addEventListener('change', () => mastery.reset());
 
 // flipping the metronome checkbox mutes/unmutes every running click at once
 $('pr-metro').addEventListener('change', () => Metronome.refreshAll());

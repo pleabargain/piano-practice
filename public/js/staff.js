@@ -1,7 +1,8 @@
 // Grand-staff SVG renderer: treble + bass clef, key/time signature, chord symbols,
 // beamed eighths, rests, ledger lines and per-note colouring from an analysis.
 
-const KEY_ACC = { C: 0, G: 1, D: 2, A: 3, E: 4, F: -1, Bb: -2, Eb: -3, Ab: -4 };
+const KEY_ACC = { C: 0, G: 1, D: 2, A: 3, E: 4, B: 5, 'F#': 6, F: -1, Bb: -2, Eb: -3, Ab: -4, Db: -5 };
+const NATURAL = { C: 0, D: 2, E: 4, F: 5, G: 7, A: 9, B: 11 };
 const SHARP = ['C', 'C#', 'D', 'D#', 'E', 'F', 'F#', 'G', 'G#', 'A', 'A#', 'B'];
 const FLAT = ['C', 'Db', 'D', 'Eb', 'E', 'F', 'Gb', 'G', 'Ab', 'A', 'Bb', 'B'];
 const LETTER = { C: 0, D: 1, E: 2, F: 3, G: 4, A: 5, B: 6 };
@@ -25,6 +26,15 @@ export function keyAccidentals(key) {
 }
 
 export function spell(midi, key) {
+  // a note of the key is written with the letter the key signature gives it (E# in F# major, not F)
+  const sig = keyAccidentals(key);
+  for (const letter of Object.keys(sig)) {
+    const pc = (NATURAL[letter] + (sig[letter] === '#' ? 1 : -1) + 12) % 12;
+    if (pc === midi % 12) {
+      const octave = Math.floor((midi - (sig[letter] === '#' ? 1 : -1)) / 12) - 1; // B#3 is C4's key; Cb4 is B3's
+      return { letter, acc: sig[letter], step: octave * 7 + LETTER[letter] };
+    }
+  }
   const name = ((KEY_ACC[key] ?? 0) >= 0 ? SHARP : FLAT)[midi % 12];
   const octave = Math.floor(midi / 12) - 1;
   return { letter: name[0], acc: name[1] || '', step: octave * 7 + LETTER[name[0]] };
@@ -50,11 +60,13 @@ function revealSystem(svgEl, sysIndex, sysH, width, track) {
   const top = rect.top + sysIndex * sysH * scale;
   const header = document.querySelector('header');
   const dock = document.getElementById('keyboard-dock');
-  const dockVisible = dock && dock.offsetParent !== null;
+  // the keyboard is position:fixed, so offsetParent is always null for it: check its box instead
+  const dockBox = dock && !dock.hidden ? dock.getBoundingClientRect() : null;
+  const dockVisible = !!dockBox && dockBox.height > 0;
   const delta = scrollDeltaFor({
     top, bottom: top + sysH * scale,
     availTop: (header ? header.getBoundingClientRect().bottom : 0) + 8,
-    availBottom: (dockVisible ? dock.getBoundingClientRect().top : window.innerHeight) - 8,
+    availBottom: (dockVisible ? dockBox.top : window.innerHeight) - 8,
   });
   if (delta) { track.scrolledAt = now; window.scrollBy({ top: delta, behavior: 'smooth' }); }
 }
@@ -64,7 +76,7 @@ const num = (n) => Math.round(n * 100) / 100;
 const barLen = (ts) => (ts[0] * 4) / ts[1];
 
 /**
- * renderStaff(container, piece, { status, width, barsPerSystem })
+ * renderStaff(container, piece, { status, width, barsPerSystem, section: {fromBar, toBar} })
  * returns { setPlayhead(barIndex0, beat), clearPlayhead() }
  */
 export function renderStaff(container, piece, opts = {}) {
@@ -128,6 +140,16 @@ export function renderStaff(container, piece, opts = {}) {
     }
   }
 
+  // shade the bars being practised (drawn first, so it sits behind the notes)
+  if (opts.section) {
+    const shade = [];
+    for (let bi = opts.section.fromBar - 1; bi <= Math.min(bars, opts.section.toBar) - 1; bi++) {
+      const g = systemGeo[Math.floor(bi / perSystem)];
+      const x = g.x0 + (bi - g.firstBar) * g.barW;
+      shade.push(`<rect class="section-shade" x="${num(x)}" y="${g.topT - 40}" width="${num(g.barW)}" height="${g.topB + 4 * GAP + 14 - (g.topT - 40)}"/>`);
+    }
+    out.unshift(...shade);
+  }
   const H = systems * SYS_H;
   container.innerHTML = `<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 ${W} ${H}" width="${W}" height="${H}" class="staff" role="img" aria-label="Sheet music: ${esc(piece.title)}">${out.join('')}<line id="playhead" x1="0" x2="0" y1="0" y2="0" class="playhead" visibility="hidden"/></svg>`;
   const ph = container.querySelector('#playhead');

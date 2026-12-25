@@ -5,8 +5,8 @@ export const FLAT_NAMES = ['C', 'Db', 'D', 'Eb', 'E', 'F', 'Gb', 'G', 'Ab', 'A',
 
 // acc > 0: number of sharps, acc < 0: number of flats
 export const KEYS = {
-  C: { pc: 0, acc: 0 }, G: { pc: 7, acc: 1 }, D: { pc: 2, acc: 2 }, A: { pc: 9, acc: 3 }, E: { pc: 4, acc: 4 },
-  F: { pc: 5, acc: -1 }, Bb: { pc: 10, acc: -2 }, Eb: { pc: 3, acc: -3 }, Ab: { pc: 8, acc: -4 },
+  C: { pc: 0, acc: 0 }, G: { pc: 7, acc: 1 }, D: { pc: 2, acc: 2 }, A: { pc: 9, acc: 3 }, E: { pc: 4, acc: 4 }, B: { pc: 11, acc: 5 }, 'F#': { pc: 6, acc: 6 },
+  F: { pc: 5, acc: -1 }, Bb: { pc: 10, acc: -2 }, Eb: { pc: 3, acc: -3 }, Ab: { pc: 8, acc: -4 }, Db: { pc: 1, acc: -5 },
 };
 
 export const QUALITIES = {
@@ -16,6 +16,7 @@ export const QUALITIES = {
 
 const ROMAN = {
   I: [0, ''], ii: [2, 'm'], iii: [4, 'm'], IV: [5, ''], V: [7, ''], vi: [9, 'm'], 'vii°': [11, 'dim'],
+  III: [4, ''], bVII: [10, ''], bVI: [8, ''],
   I7: [0, '7'], IV7: [5, '7'], V7: [7, '7'], ii7: [2, 'm7'], iii7: [4, 'm7'], vi7: [9, 'm7'],
   Imaj7: [0, 'maj7'], IVmaj7: [5, 'maj7'],
 };
@@ -27,6 +28,10 @@ export const PROGRESSIONS = {
   'sad-pop': { name: 'Minor-feel pop: vi–IV–I–V', numerals: ['vi', 'IV', 'I', 'V'] },
   'ii-V-I': { name: 'Jazz: ii7–V7–Imaj7–Imaj7', numerals: ['ii7', 'V7', 'Imaj7', 'Imaj7'] },
   blues: { name: '12-bar blues', numerals: ['I7', 'I7', 'I7', 'I7', 'IV7', 'IV7', 'I7', 'I7', 'V7', 'IV7', 'I7', 'V7'] },
+  andalusian: { name: 'Andalusian: vi–V–IV–III', numerals: ['vi', 'V', 'IV', 'III'] },
+  'royal-road': { name: 'Royal road: IV–V–iii–vi', numerals: ['IV', 'V', 'iii', 'vi'] },
+  rock: { name: 'Rock: I–♭VII–IV–I', numerals: ['I', 'bVII', 'IV', 'I'] },
+  pachelbel: { name: 'Pachelbel: I–V–vi–iii–IV–I–IV–V', numerals: ['I', 'V', 'vi', 'iii', 'IV', 'I', 'IV', 'V'] },
 };
 
 export const isSharpKey = (key) => KEYS[key].acc >= 0;
@@ -48,7 +53,10 @@ export function parseChord(symbol) {
 export function resolveChord(token, key) {
   if (ROMAN[token]) {
     const [semi, q] = ROMAN[token];
-    return pcName(KEYS[key].pc + semi, key) + q;
+    const pc = KEYS[key].pc + semi;
+    // a lowered degree (bVII, bVI) is spelled with a flat in any key: Bb in C, not A#
+    const name = token.startsWith('b') && KEYS[key].acc >= 0 ? FLAT_NAMES[((pc % 12) + 12) % 12] : pcName(pc, key);
+    return name + q;
   }
   parseChord(token);
   return token;
@@ -70,6 +78,26 @@ export function trebleVoicing(symbol, center = 66) {
     }
   }
   return best ? { pitches: best.voiced, mean: best.mean } : { pitches: pcs.map((p) => 60 + (p % 12)), mean: center };
+}
+
+// Every inversion of a chord in close position, each placed as near `center` as fits the right hand:
+// [{ inversion: 0 (root position) | 1 | 2 | 3, pitches }]
+export function chordShapes(symbol, center = 66) {
+  const { rootPc, intervals } = parseChord(symbol);
+  const pcs = intervals.map((i) => rootPc + i);
+  const out = [];
+  for (let inv = 0; inv < pcs.length; inv++) {
+    const rotated = [...pcs.slice(inv), ...pcs.slice(0, inv).map((p) => p + 12)];
+    let best = null;
+    for (const octave of [36, 48, 60, 72]) {
+      const voiced = rotated.map((p) => p + octave);
+      if (voiced[0] < 53 || voiced[voiced.length - 1] > 81) continue;
+      const mean = voiced.reduce((x, y) => x + y, 0) / voiced.length;
+      if (!best || Math.abs(mean - center) < best.dist) best = { dist: Math.abs(mean - center), voiced };
+    }
+    if (best) out.push({ inversion: inv, pitches: best.voiced });
+  }
+  return out;
 }
 
 export function bassNotes(symbol) {

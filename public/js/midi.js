@@ -161,10 +161,23 @@ export class NoteInput {
 }
 
 // Everything that makes sound goes through this small adapter so it can be replaced in tests.
+// How long sound takes from being scheduled to reaching the speakers (seconds). Lights follow
+// what you hear, so they subtract this. Bluetooth output can add 150 ms or more.
+export function outputDelay(ctx) {
+  const d = (ctx.outputLatency || 0) || (ctx.baseLatency || 0);
+  return Number.isFinite(d) && d > 0 && d < 1 ? d : 0;
+}
+
+// Follow the audio clock only while sound is actually running; a suspended context (the browser
+// has not allowed sound yet) has a frozen clock, and the lights must keep moving.
+const useAudioClock = (audio) => !!audio.latency && (!audio.running || audio.running());
+
 export function webAudio() {
   const ctx = audioCtx();
   return {
     now: () => ctx.currentTime,
+    latency: () => outputDelay(ctx),
+    running: () => ctx.state === 'running',
     createBus: () => { const g = ctx.createGain(); g.connect(ctx.destination); return g; },
     click: (time, accent, bus) => click(ctx, time, accent, bus),
     tone: (time, midi, dur, vol, bus) => tone(ctx, time, midi, dur, vol, bus),
@@ -208,10 +221,12 @@ export class Recorder {
     // beat callbacks for the UI (count-in display and playhead)
     const tick = () => {
       const elapsedBeats = (this.perfNow() - (downbeatPerf - countInBeats * beatSec * 1000)) / (beatSec * 1000);
-      onBeat && onBeat(elapsedBeats - countInBeats, elapsedBeats < countInBeats);
+      // the screen follows the clicks as they are heard (audio clock minus the output delay)
+      const heard = useAudioClock(audio) ? (audio.now() - audio.latency() - t0Audio) / beatSec : elapsedBeats;
+      onBeat && onBeat(heard - countInBeats, heard < countInBeats);
       if (totalBeats !== undefined && elapsedBeats >= total + 1) this.stop();
     };
-    rec.timers.push(this.timers.setInterval(tick, 40));
+    rec.timers.push(this.timers.setInterval(tick, 15));
     this.active = rec;
   }
 
@@ -225,7 +240,7 @@ export class Recorder {
     const now = this.perfNow() - rec.downbeatPerf;
     for (const ev of rec.open.values()) ev.offMs = Math.max(ev.onMs, now);
     const events = rec.events.filter((e) => e.offMs !== null);
-    const result = { events, startedAt: rec.startedAt, ignoredEarly: rec.early };
+    const result = { events, startedAt: rec.startedAt, ignoredEarly: rec.early, stoppedMs: Math.round(now * 10) / 10 };
     rec.onStop && rec.onStop(result);
     return result;
   }
@@ -249,10 +264,11 @@ export function playPiece(piece, { onBeat, onDone, metronome } = {}, deps = {}) 
   const startPerf = perfNow() + 100;
   let finished = false;
   const finish = () => { if (finished) return; finished = true; timers.clearInterval(timer); met.stop(); onDone && onDone(); };
+  // lights and playhead follow the sound as heard: the audio clock minus the output delay
   const timer = timers.setInterval(() => {
-    const beats = (perfNow() - startPerf) / (beatSec * 1000);
+    const beats = useAudioClock(audio) ? (audio.now() - audio.latency() - t0) / beatSec : (perfNow() - startPerf) / (beatSec * 1000);
     if (beats >= total) { finish(); return; }
     if (beats >= 0) onBeat && onBeat(beats);
-  }, 40);
+  }, 15);
   return () => { bus.gain.value = 0; bus.disconnect(); finish(); };
 }

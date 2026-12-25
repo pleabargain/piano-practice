@@ -52,6 +52,7 @@ export function createKeyboard(container, { onKeyClick } = {}) {
     const g = guide.get(m);
     el.classList.toggle('on-treble', g === 'treble');
     el.classList.toggle('on-bass', g === 'bass');
+    el.classList.toggle('on-both', g === 'both'); // the same key in both hands
     el.classList.toggle('on-user', user.has(m));
     el.classList.toggle('on-wrong', wrong.has(m));
     if (g || user.has(m)) el.dataset.lit = noteName(m); else delete el.dataset.lit;

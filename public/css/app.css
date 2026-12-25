@@ -97,7 +97,8 @@ main { padding-bottom:calc(var(--dock-h, 210px) + 24px); }
 .key.white[data-lit] .lbl { color:#fff; font-size:clamp(9px,.9vw,14px); }
 .key.white[data-lit] .lbl::after { content:""; }
 .key.black[data-lit]::after { content:attr(data-lit); position:absolute; bottom:3px; left:50%; transform:translateX(-50%); color:#fff; font:600 clamp(7px,.65vw,11px) system-ui,sans-serif; }
-.key.on-treble .lbl, .key.on-bass .lbl, .key.on-user .lbl { color:#fff; }
+.key.on-treble .lbl, .key.on-bass .lbl, .key.on-both .lbl, .key.on-user .lbl { color:#fff; }
+.key.on-both { background:linear-gradient(90deg, #3b82f6 50%, #8b5cf6 50%); box-shadow:0 0 12px #6d7cf6; }
 .nh.lit { stroke-width:3; filter:drop-shadow(0 0 4px currentColor); }
 .nh.treble.lit { fill:#2563eb !important; stroke:#2563eb !important; color:#2563eb; }
 .nh.bass.lit { fill:#7c3aed !important; stroke:#7c3aed !important; color:#7c3aed; }
@@ -142,3 +143,73 @@ button.along { color:#0f766e; font-weight:600; } button.along.on { background:#0
 .recinfo .small { margin-left:6px; }
 label.loop { flex-wrap:wrap; max-width:100%; }
 .mastery { border-color:#99f6e4; background:#f0fdfa; }
+.loopsum .loopscores { display:flex; flex-wrap:wrap; gap:.4rem 1.2rem; margin:.5rem 0 0; padding-left:1.2rem; }
+.nextpiece { margin-top:.8rem; }
+.nextpiece .seg { display:flex; flex-wrap:wrap; gap:.4rem; margin-top:.35rem; }
+.nextpiece .seg button { display:flex; flex-direction:column; align-items:flex-start; line-height:1.2; }
+.nextpiece .seg button small { font-size:.75em; opacity:.8; font-weight:normal; }
+.section-shade { fill:#fde68a; opacity:.35; }
+label.bars .range { display:inline-flex; gap:.3rem; align-items:center; white-space:nowrap; }
+label.bars input { width:4.2em; }
+label.bars .meta { margin-left:.4rem; }
+.chords-played .tablewrap { overflow-x:auto; }
+.chords-played table { width:100%; border-collapse:collapse; margin:.5rem 0; }
+.chords-played th, .chords-played td { text-align:left; vertical-align:top; padding:.35rem .5rem; border-bottom:1px solid #e5e7eb; font-size:.92em; }
+.chords-played tr.v-ok .vstatus { color:#1f9d55; }
+.chords-played tr.v-inv .vstatus { color:#2563eb; }
+.chords-played tr.v-oct .vstatus { color:#b45309; }
+.chords-played tr.v-bad .vstatus { color:#dc2626; font-weight:600; }
+.chords-played .vstatus { font-weight:600; margin-right:.3rem; }
+.chip { display:inline-block; padding:.05rem .45rem; border-radius:999px; font-size:.82em; margin:.1rem .1rem 0 0; background:#f3f4f6; }
+.chip.bad { background:#fee2e2; color:#991b1b; }
+.chip.oct { background:#fef3c7; color:#92400e; }
+.barchart [data-loopbar] { cursor:pointer; }
+button.big { font-size:1.15em; padding:.6rem 1.2rem; }
+.riff .riff-facts { display:grid; grid-template-columns:max-content 1fr; gap:.35rem .9rem; margin:.7rem 0; }
+.riff .riff-facts dt { font-weight:600; color:#4b5563; }
+.riff .riff-facts dd { margin:0; }
+.riff .riff-chords .chip small { opacity:.65; }
+.riff h3 { margin:1rem 0 .5rem; font-size:1.05em; }
+.riff .lesson-options { display:grid; gap:.9rem; }
+.riff .seg { display:flex; flex-wrap:wrap; gap:.4rem; }
+.riff .seg button { display:flex; flex-direction:column; align-items:flex-start; line-height:1.2; }
+.riff .seg button small { font-size:.75em; opacity:.8; font-weight:normal; }
+.small-label { font-size:.9em; }
+.keyinfo { margin:.6rem 0 .2rem; }
+.keyline { display:flex; flex-wrap:wrap; gap:.3rem .5rem; align-items:baseline; }
+.keybadge { background:#e0ecf8; color:#1e3a5f; border-radius:999px; padding:.15rem .7rem; font-size:1.02em; }
+.key-warn { margin-top:.35rem; background:#fff7ed; border:1px solid #fed7aa; color:#9a3412; border-radius:8px; padding:.35rem .6rem; font-size:.92em; }
+/* recording: give the screen to the sheet music and the keyboard */
+body.focus-mode #pr-rec-info, body.focus-mode #pr-feedback, body.focus-mode #pr-keyinfo, body.focus-mode #pr-legend,
+body.focus-mode #fp-result, body.focus-mode #view-freeplay .hint, body.focus-mode #pr-help { display:none !important; }
+body.focus-mode #view-practice .controls > :not(#pr-record):not(:has(#pr-metro)),
+body.focus-mode #view-freeplay .controls > :not(#fp-record):not(:has(#fp-metro)) { display:none !important; }
+body.focus-mode .controls { padding:.4rem .7rem; }
+.transpose { display:inline-flex; gap:.35rem; align-items:center; font-size:.92em; margin-left:.4rem; }
+.inv-summary { margin:.5rem 0; }
+.chip.inv { background:#dbeafe; color:#1e40af; }
+#fp-cards { display:grid; grid-template-columns:repeat(auto-fill, minmax(260px, 1fr)); gap:.8rem; margin-top:.7rem; }
+.ch-card { display:flex; flex-direction:column; gap:.35rem; }
+.ch-card.active { outline:2px solid #2f5d8a; }
+.ch-card.passed { border-color:#86efac; }
+.ch-head { display:flex; justify-content:space-between; gap:.5rem; align-items:baseline; }
+.stars { color:#d4a600; letter-spacing:1px; white-space:nowrap; }
+.ch-chords { display:flex; flex-wrap:wrap; gap:.25rem; align-items:center; }
+.ch-chords .arrow { color:#9ca3af; font-size:.85em; }
+.ch-done { color:#1f9d55; font-weight:600; }
+.ch-active { background:#eff6ff; border-color:#bfdbfe; display:grid; gap:.3rem; }
+.ch-result.ok { background:#f0fdf4; border-color:#86efac; }
+.ch-bars { display:flex; flex-wrap:wrap; gap:.25rem; margin:.5rem 0; }
+.chip.good { background:#dcfce7; color:#166534; }
+body.focus-mode #fp-challenges, body.focus-mode #fp-challenge-active { display:none !important; }
+.ch-active button { justify-self:start; }
+.ch-grid { border-collapse:collapse; margin:.5rem 0; font-size:.88em; }
+.ch-grid th, .ch-grid td { padding:.25rem .45rem; border:1px solid #e5e7eb; text-align:left; vertical-align:top; }
+.ch-grid td.good { background:#f0fdf4; }
+.ch-grid td.bad { background:#fef2f2; }
+.ch-grid .v-rh, .ch-grid .v-lh { font-size:.85em; color:#374151; white-space:nowrap; }
+.inv-tag { display:inline-block; font-size:.8em; padding:0 .3rem; border-radius:.6rem; background:#dbeafe; color:#1e40af; }
+.shape-table th { text-align:left; padding-right:.6rem; vertical-align:top; }
+.shape-table td { padding-bottom:.25rem; }
+.ch-active select { font-weight:600; }
+.ch-grid th, .shape-table th { text-transform:none; }

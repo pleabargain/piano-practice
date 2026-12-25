@@ -9,7 +9,11 @@ import { Collection } from './store.js';
 import { validatePiece, validateRecording } from './validate.js';
 import { analyze } from './analyze.js';
 import { generatePiece, validateGenerateParams } from './generate.js';
+import { playedShapes, shapePlan } from './voicing.js';
 import { recordingToPiece } from './convert.js';
+import { readRiff, riffLesson } from './riff.js';
+import { listChallenges, getChallenge, checkChallenge } from './challenges.js';
+import { transposePiece, targetKey, TARGET_KEYS } from '../public/js/transpose.js';
 import { PROGRESSIONS, KEYS } from './theory.js';
 import { barLength } from './rhythm.js';
 import { findRepertoire, FAMILIES } from './repertoire.js';
@@ -88,12 +92,13 @@ export function createApp({ dataDir = path.join(ROOT, 'data'), seed = true } = {
       endpoints: [
         'GET/POST /api/v1/pieces', 'GET/PUT/PATCH/DELETE /api/v1/pieces/:id', 'GET /api/v1/pieces/:id/measures/:bar', 'GET /api/v1/pieces/:id/chords',
         'GET/POST /api/v1/recordings', 'GET/PUT/PATCH/DELETE /api/v1/recordings/:id',
-        'POST /api/v1/recordings/:id/analyze', 'GET /api/v1/recordings/:id/midi', 'GET /api/v1/recordings/:id/analysis', 'POST /api/v1/recordings/:id/to-piece',
-        'POST /api/v1/generate', 'GET /api/v1/repertoire?family=|figure=&timeSignature=', 'GET /api/v1/progressions', 'GET /api/v1/health',
+        'POST /api/v1/recordings/:id/analyze', 'POST /api/v1/recordings/:id/riff', 'POST /api/v1/pieces/:id/transpose', 'GET /api/v1/recordings/:id/midi', 'GET /api/v1/recordings/:id/analysis', 'POST /api/v1/recordings/:id/to-piece',
+        'POST /api/v1/generate', 'GET /api/v1/repertoire?family=|figure=&timeSignature=', 'GET /api/v1/progressions', 'GET /api/v1/challenges?key=', 'GET /api/v1/health',
       ],
     },
   }));
   r.add('GET', `${API}/health`, () => ({ body: { status: 'ok', pieces: pieces.items.size, recordings: recordings.items.size, dataDir: path.resolve(dataDir), recordingsDir } }));
+  r.add('GET', `${API}/challenges`, ({ query }) => ({ body: { items: listChallenges(query.key || 'C') } }));
   r.add('GET', `${API}/progressions`, () => ({
     body: { keys: Object.keys(KEYS), progressions: Object.entries(PROGRESSIONS).map(([id, p]) => ({ id, name: p.name, numerals: p.numerals })) },
   }));
@@ -208,21 +213,68 @@ export function createApp({ dataDir = path.join(ROOT, 'data'), seed = true } = {
     return flag(query, 'save') ? { status: 201, body: pieces.create(piece) } : { body: piece };
   });
 
+  // ---- transpose a piece to any major or minor key (a new piece; the original is kept)
+  r.add('POST', `${API}/pieces/:id/transpose`, async ({ params, body, query }) => {
+    const piece = getPiece(params.id);
+    const b = await body();
+    if (!targetKey(b.to)) throw new ApiError(400, 'validation_failed', `"to" must be a major key (${TARGET_KEYS.filter((k) => k.mode === 'major').map((k) => k.id).join(', ')}) or a minor key (${TARGET_KEYS.filter((k) => k.mode === 'minor').map((k) => k.id).join(', ')}) (got ${show(b.to)}).`, { hint: 'For example {"to": "G"} for G major or {"to": "Em"} for E minor.', details: [{ field: 'to', problem: `got ${show(b.to)}` }] });
+    const { piece: moved, from, to } = transposePiece(piece, b.to);
+    const valid = validatePiece(moved);
+    return flag(query, 'save') ? { status: 201, body: { piece: pieces.create(valid), from, to, saved: true } } : { body: { piece: valid, from, to, saved: false } };
+  });
+
+  // ---- freeplay: read a free riff, notate it with its chords, or build a lesson on its chords
+  r.add('POST', `${API}/recordings/:id/riff`, async ({ params, body, query }) => {
+    const rec = recordings.get(params.id);
+    const b = await body({ required: false });
+    const mode = b.mode ?? 'read';
+    if (!['read', 'notate', 'lesson'].includes(mode)) throw new ApiError(400, 'validation_failed', `mode must be "read", "notate" or "lesson" (got ${show(b.mode)}).`, { hint: 'read = key, chords and rhythms; notate = the riff as sheet music with chords; lesson = a new practice piece on the riff\'s chords.', details: [{ field: 'mode', problem: `got ${show(b.mode)}` }] });
+    if (b.align !== undefined && !['bar', 'first-note'].includes(b.align)) throw new ApiError(400, 'validation_failed', `align must be "bar" or "first-note" (got ${show(b.align)}).`, { hint: 'bar: the riff was played to the metronome; first-note: the first note becomes beat 1.', details: [{ field: 'align', problem: `got ${show(b.align)}` }] });
+    const ts = b.timeSignature ?? [4, 4];
+    validateGenerateParams({ timeSignature: ts }); // same rules as Generate: a clear error for an unsupported time signature
+    // a challenge fixes the key (the chords are expected in it) and is checked bar by bar
+    const challenge = b.challenge !== undefined && b.challenge !== null ? getChallenge(b.challenge.id, b.challenge.key || b.key || 'C') : null;
+    const riff = readRiff(rec, { timeSignature: ts, key: challenge ? challenge.key : b.key, align: b.align, title: b.title });
+    const { piece: notated, ...about } = riff;
+    if (challenge) {
+      about.challenge = checkChallenge(riff.chords, challenge);
+      about.challenge.bars.forEach((b, i) => { b.voicing = riff.voicings[i]; });
+    }
+    if (mode === 'read') return { body: about };
+    if (mode === 'notate') {
+      const piece = validatePiece(notated);
+      return flag(query, 'save') ? { status: 201, body: { piece: pieces.create(piece), riff: about, saved: true } } : { body: { piece, riff: about, saved: false } };
+    }
+    const riffVoicing = b.voicing ?? 'as-played';
+    if (!['auto', 'as-played', 'other-inversions'].includes(riffVoicing)) throw new ApiError(400, 'validation_failed', `voicing must be "as-played", "other-inversions" or "auto" (got ${show(b.voicing)}).`, { hint: 'as-played: your chord shapes and octaves; other-inversions: the inversions you did not play; auto: smooth voice leading.', details: [{ field: 'voicing', problem: `got ${show(b.voicing)}` }] });
+    const { piece, meta } = riffLesson(riff, { difficulty: b.difficulty, bars: b.bars, tempo: b.tempo ?? rec.tempo, seed: b.seed, voicing: riffVoicing });
+    const valid = validatePiece(piece);
+    return flag(query, 'save') ? { status: 201, body: { piece: pieces.create(valid), meta, riff: about, saved: true } } : { body: { piece: valid, meta, riff: about, saved: false } };
+  });
+
   // ---- generate
   r.add('POST', `${API}/generate`, async ({ body, query }) => {
     const b = await body({ required: false });
     const params = validateGenerateParams(b);
+    const voicing = b.voicing ?? 'auto';
+    if (!['auto', 'as-played', 'other-inversions'].includes(voicing)) throw new ApiError(400, 'validation_failed', `voicing must be "auto", "as-played" or "other-inversions" (got ${show(b.voicing)}).`, { hint: 'as-played: the chord shapes from basedOnRecordingId (easier); other-inversions: the inversions not played there (harder); auto: smooth voice leading.', details: [{ field: 'voicing', problem: `got ${show(b.voicing)}` }] });
+    if (voicing === 'as-played' && b.basedOnRecordingId === undefined) throw new ApiError(400, 'validation_failed', 'voicing "as-played" needs basedOnRecordingId: the take whose chord shapes to use.', { hint: 'Add "basedOnRecordingId", or use voicing "auto".', details: [{ field: 'basedOnRecordingId', problem: 'required for voicing "as-played"' }] });
     let weak = [];
+    let played = { shapes: {}, bassShift: 0 };
     if (b.basedOnRecordingId !== undefined) {
       const rec = recordings.get(needId(b.basedOnRecordingId, 'basedOnRecordingId', 'recording'));
       let a = analyses.find(rec.id);
-      if (!a) {
+      if (!a || (voicing !== 'auto' && !a.voicing)) {
         if (!rec.pieceId) throw new ApiError(422, 'no_piece_to_compare', `Recording "${rec.id}" has no piece to analyze against, so its weak spots are unknown.`, { hint: 'Analyze it first with POST /recordings/:id/analyze and a pieceId.' });
         a = getAnalysis(rec, getPiece(rec.pieceId));
       }
       weak = a.figures;
+      if (a.voicing) played = playedShapes(a.voicing.chords);
     }
-    const { piece, meta } = generatePiece(params, weak);
+    // chord shapes: the player's own (easier), or the other inversions of the same chords (harder)
+    const plan = shapePlan(voicing, params.chords, played);
+    const { piece, meta } = generatePiece(params, weak, plan.opts);
+    meta.voicing = plan.describe(params.chords, params.key);
     const valid = validatePiece(piece);
     if (flag(query, 'save')) return { status: 201, body: { piece: pieces.create(valid), meta, saved: true } };
     return { body: { piece: valid, meta, saved: false } };
